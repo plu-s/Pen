@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+.qa/
+.qa-chrome/
+.chrome-qa/
+*.log
+.DS_Store
