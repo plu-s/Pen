@@ -1,8 +1,6 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
 import { playCue } from '../audio/sound'
 import { clamp, randomSeed, uid } from '../lib/random'
-import { debouncedLocalStorage } from './persistStorage'
 import {
   DEFAULT_PEN_RADIUS,
   MAX_PEN_RADIUS,
@@ -17,14 +15,19 @@ import {
   pensOverlap,
   relaxPens,
 } from '../world/geometry'
-import type {
-  Animal,
-  AnimalKind,
-  ConfirmRequest,
-  Pen,
-} from './types'
+import {
+  ANIMAL_NOTES_MAX,
+  ANIMAL_SCALE_MAX,
+  ANIMAL_SCALE_MIN,
+  ANIMAL_TITLE_MAX,
+  type Animal,
+  type AnimalKind,
+  type Pen,
+} from '@shared/ranch'
+import type { ConfirmRequest } from './types'
+import { bootstrapDocument } from './boot'
 
-export const STORAGE_KEY = 'pen:ranch:v1'
+export { ANIMAL_NOTES_MAX, ANIMAL_SCALE_MAX, ANIMAL_SCALE_MIN }
 
 export const PASTURE_FULL_MESSAGE =
   '牧场已经满了：牛马圈面积达到上限。先拆掉一些牛马圈，再创建或扩大吧。'
@@ -32,88 +35,7 @@ export const NO_ROOM_MESSAGE = '牧场放不下啦：先拆掉一些牛马圈吧
 export const MOVE_VIEW_MESSAGE =
   '当前视野里没有足够的空地，先回到整片牧场或移动到别处再试。'
 
-export const ANIMAL_SCALE_MIN = 0.65
-export const ANIMAL_SCALE_MAX = 1.8
-const ANIMAL_TITLE_MAX = 200
-/** Hard cap on notes; mirrored by the journal textarea's maxLength. */
-export const ANIMAL_NOTES_MAX = 5000
 const DEFAULT_TITLES = ['新牛', '新马']
-
-function numeric(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-function normalizeAnimal(raw: unknown): Animal | null {
-  if (!raw || typeof raw !== 'object') return null
-  const source = raw as Record<string, unknown>
-  if (typeof source.id !== 'string' || typeof source.title !== 'string') {
-    return null
-  }
-  const kind: AnimalKind = source.kind === 'horse' ? 'horse' : 'cow'
-  const createdAt = numeric(source.createdAt, Date.now())
-  // Old saves had an explicit completion flag; under the grazing model a
-  // completed animal is simply a fully grown one.
-  const wasDone = source.done === true
-  const scale = wasDone
-    ? ANIMAL_SCALE_MAX
-    : clamp(
-        numeric(source.scale, 1),
-        ANIMAL_SCALE_MIN,
-        ANIMAL_SCALE_MAX,
-      )
-  return {
-    id: source.id,
-    kind,
-    title: source.title,
-    notes:
-      typeof source.notes === 'string'
-        ? source.notes.slice(0, ANIMAL_NOTES_MAX)
-        : '',
-    scale,
-    // A full animal is content, but its temper is kept so it comes back if
-    // the animal is made hungry again.
-    temper: clamp(numeric(source.temper, 0), 0, 1),
-    seed: numeric(source.seed, randomSeed()),
-    createdAt,
-    updatedAt: numeric(source.updatedAt, createdAt),
-  }
-}
-
-function normalizePen(raw: unknown, index: number): Pen | null {
-  if (!raw || typeof raw !== 'object') return null
-  const source = raw as Record<string, unknown>
-  if (typeof source.id !== 'string' || typeof source.name !== 'string') {
-    return null
-  }
-  const animals: Animal[] = []
-  if (Array.isArray(source.animals)) {
-    for (const item of source.animals) {
-      const animal = normalizeAnimal(item)
-      if (animal) animals.push(animal)
-    }
-  }
-  const seed = numeric(source.seed, randomSeed())
-  return {
-    id: source.id,
-    name: source.name || '牛马圈',
-    seed,
-    x: numeric(
-      source.x,
-      WORLD_WIDTH / 2 + Math.cos(index * 1.7) * 320,
-    ),
-    y: numeric(
-      source.y,
-      WORLD_HEIGHT / 2 + Math.sin(index * 1.7) * 220,
-    ),
-    radius: clamp(
-      numeric(source.radius, DEFAULT_PEN_RADIUS),
-      70,
-      MAX_PEN_RADIUS,
-    ),
-    animals,
-    createdAt: numeric(source.createdAt, Date.now()),
-  }
-}
 
 export interface FieldStore {
   pens: Pen[]
@@ -147,7 +69,6 @@ export interface FieldStore {
   requestDeletePen: (id: string) => void
   requestDeleteAnimal: (penId: string, animalId: string) => void
   requestConfirm: (confirm: ConfirmRequest) => void
-  importRanch: (rawPens: unknown) => boolean
   confirmDelete: () => void
   cancelConfirm: () => void
   openSearch: () => void
@@ -156,7 +77,6 @@ export interface FieldStore {
   closeRancherMenu: () => void
   showNotice: (message: string) => void
   dismissNotice: () => void
-  relayout: () => void
 }
 
 function updatePen(
@@ -213,19 +133,17 @@ function pensContainAnimal(pens: Pen[], animalId: string): boolean {
 
 let noticeSeq = 0
 
-export const useFieldStore = create<FieldStore>()(
-  persist(
-    (set, get) => ({
-      pens: [],
-      focusedPenId: null,
-      journalAnimalId: null,
-      selectedAnimalId: null,
-      penMenuId: null,
-      editingPenId: null,
-      confirm: null,
-      searchOpen: false,
-      rancherMenu: false,
-      notice: null,
+export const useFieldStore = create<FieldStore>()((set, get) => ({
+  pens: bootstrapDocument.pens,
+  focusedPenId: null,
+  journalAnimalId: null,
+  selectedAnimalId: null,
+  penMenuId: null,
+  editingPenId: null,
+  confirm: null,
+  searchOpen: false,
+  rancherMenu: false,
+  notice: null,
 
       createPen: (x, y) => {
         const radius = DEFAULT_PEN_RADIUS
@@ -507,28 +425,6 @@ export const useFieldStore = create<FieldStore>()(
         set({ confirm })
       },
 
-      importRanch: (rawPens) => {
-        if (!Array.isArray(rawPens) || rawPens.length > 5000) return false
-        const pens = rawPens
-          .map((raw, index) => normalizePen(raw, index))
-          .filter((pen): pen is Pen => pen !== null)
-        // Refuse a partially damaged file rather than silently dropping pens.
-        if (pens.length !== rawPens.length) return false
-        set({
-          pens: relaxPens(pens),
-          focusedPenId: null,
-          journalAnimalId: null,
-          selectedAnimalId: null,
-          penMenuId: null,
-          editingPenId: null,
-          confirm: null,
-          searchOpen: false,
-          rancherMenu: false,
-          notice: null,
-        })
-        return true
-      },
-
       confirmDelete: () => {
         const {
           confirm,
@@ -636,35 +532,7 @@ export const useFieldStore = create<FieldStore>()(
       dismissNotice: () => {
         set({ notice: null })
       },
-
-      relayout: () => {
-        set({ pens: relaxPens(get().pens) })
-      },
-    }),
-    {
-      name: STORAGE_KEY,
-      version: 1,
-      // Bursty updates (journal typing, wheel-scaling an animal) are coalesced
-      // before reaching localStorage; see persistStorage.ts.
-      storage: createJSONStorage(() => debouncedLocalStorage),
-      partialize: (state) => ({
-        pens: state.pens,
-      }),
-      merge: (persisted, current) => {
-        const saved = persisted as { pens?: unknown } | undefined
-        const pens = Array.isArray(saved?.pens)
-          ? (saved.pens
-              .map((pen, index) => normalizePen(pen, index))
-              .filter((pen): pen is Pen => pen !== null))
-          : []
-        return {
-          ...current,
-          pens,
-        }
-      },
-    },
-  ),
-)
+    }))
 
 export function findPen(pens: Pen[], id: string): Pen | null {
   return pens.find((pen) => pen.id === id) ?? null

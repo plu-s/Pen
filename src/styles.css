@@ -248,22 +248,6 @@ textarea {
   white-space: nowrap;
 }
 
-.rancher-menu-sep {
-  height: 0;
-  margin: 4px 6px;
-  border-top: 1px dashed rgba(118, 96, 60, 0.28);
-}
-
-.rancher-menu-status {
-  padding: 4px 9px 2px;
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: #9a8767;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ---------- Animal search (Ctrl+F) ---------- */
 
 .search-overlay {

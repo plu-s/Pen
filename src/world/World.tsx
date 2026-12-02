@@ -42,6 +42,7 @@ import { Rancher, RancherMenu, type ViewBounds } from './Rancher'
 import { SceneOverlays } from '../ui/SceneOverlays'
 import { PenSidebar } from '../ui/PenSidebar'
 import { AnimalBubbles } from '../ui/AnimalBubbles'
+import { dismissWheelHint, getSettings } from '../state/settings'
 
 interface Camera {
   x: number
@@ -56,15 +57,9 @@ const FOCUS_MAX_ZOOM = 6
 const CAMERA_IDLE_MS = 200
 /** Breathing room between the paper sidebar and the focused pen. */
 const PEN_SIDEBAR_GAP = 16
-/** One-time "scroll here to set progress" hint, dismissed by first use. */
-const WHEEL_HINT_KEY = 'pen:wheel-hint:v1'
 
 function readWheelHintDismissed(): boolean {
-  try {
-    return localStorage.getItem(WHEEL_HINT_KEY) === '1'
-  } catch {
-    return false
-  }
+  return getSettings().wheelHintDismissed
 }
 
 function minZoomFor(width: number, height: number) {
@@ -755,11 +750,7 @@ export function World() {
         // once the user has done it, the hover hint goes away for good.
         if (!wheelHintRef.current) {
           wheelHintRef.current = true
-          try {
-            localStorage.setItem(WHEEL_HINT_KEY, '1')
-          } catch {
-            // Storage unavailable: dismiss for this visit only.
-          }
+          dismissWheelHint()
           setWheelHintDismissed(true)
         }
         playMunch(

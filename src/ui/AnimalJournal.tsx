@@ -17,12 +17,12 @@ import { formatWhen } from '../lib/time'
 import { toggleTaskAt } from '../lib/markdown'
 import { clamp } from '../lib/random'
 import { playCue } from '../audio/sound'
+import { getSettings, setJournalSize } from '../state/settings'
 import { MarkdownView } from './MarkdownView'
 
 type NotesMode = 'edit' | 'view'
 type NotesFocus = 'textarea' | 'view'
 
-const JOURNAL_SIZE_KEY = 'pen:journal-size:v1'
 const JOURNAL_MIN_WIDTH = 480
 const JOURNAL_MIN_HEIGHT = 340
 
@@ -41,32 +41,12 @@ interface JournalSize {
 }
 
 function loadJournalSize(): JournalSize | null {
-  try {
-    const raw = localStorage.getItem(JOURNAL_SIZE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<JournalSize> | null
-    if (
-      !parsed ||
-      typeof parsed.w !== 'number' ||
-      typeof parsed.h !== 'number' ||
-      !Number.isFinite(parsed.w) ||
-      !Number.isFinite(parsed.h)
-    ) {
-      return null
-    }
-    return { w: parsed.w, h: parsed.h }
-  } catch {
-    return null
-  }
+  const size = getSettings().journalSize
+  return size ? { w: size.width, h: size.height } : null
 }
 
 function saveJournalSize(size: JournalSize | null): void {
-  try {
-    if (size) localStorage.setItem(JOURNAL_SIZE_KEY, JSON.stringify(size))
-    else localStorage.removeItem(JOURNAL_SIZE_KEY)
-  } catch {
-    // Storage unavailable: resizing still works, it just isn't remembered.
-  }
+  setJournalSize(size ? { width: size.w, height: size.h } : null)
 }
 
 export function AnimalJournal() {

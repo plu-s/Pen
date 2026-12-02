@@ -1,16 +1,24 @@
 import type { Pen } from '../state/types'
 import { clamp, mulberry32 } from '../lib/random'
+import {
+  DEFAULT_PEN_RADIUS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from '@shared/ranch'
+
+export {
+  DEFAULT_PEN_RADIUS,
+  MAX_PEN_RADIUS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from '@shared/ranch'
 
 export interface Point {
   x: number
   y: number
 }
 
-export const WORLD_WIDTH = 3600
-export const WORLD_HEIGHT = 2400
-export const DEFAULT_PEN_RADIUS = 168
 export const PEN_EXPAND_STEP = 36
-export const MAX_PEN_RADIUS = 460
 export const PEN_MARGIN = 96
 /** The rancher must stay this far outside a fence to walk around it. */
 export const PEN_KEEP_FACTOR = 1.32

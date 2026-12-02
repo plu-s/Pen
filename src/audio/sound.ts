@@ -1,5 +1,10 @@
 import type { AnimalKind } from '../state/types'
 import type { TemperLevel } from '../lib/temper'
+import {
+  getSettings,
+  setSoundEnabled as persistSoundEnabled,
+  subscribeSettings,
+} from '../state/settings'
 
 /**
  * A tiny hand-built Web Audio soundscape: no audio files, everything is
@@ -7,10 +12,8 @@ import type { TemperLevel } from '../lib/temper'
  * grass, a low moo — to match the paper-and-pasture look.
  */
 
-const SOUND_KEY = 'pen:sound:v1'
 const MASTER_GAIN = 0.6
 
-let soundEnabled = readSoundEnabled()
 let unlocked = false
 let ctx: AudioContext | null = null
 let master: GainNode | null = null
@@ -26,43 +29,22 @@ interface AmbienceBed {
 }
 
 const lastPlayed = new Map<string, number>()
-const listeners = new Set<() => void>()
 
-function readSoundEnabled(): boolean {
-  try {
-    return localStorage.getItem(SOUND_KEY) !== 'off'
-  } catch {
-    return true
-  }
-}
-
-function persistSoundEnabled(): void {
-  try {
-    localStorage.setItem(SOUND_KEY, soundEnabled ? 'on' : 'off')
-  } catch {
-    // Storage unavailable: the switch still works for this visit.
-  }
-}
-
-function notifySoundChange(): void {
-  for (const listener of listeners) listener()
+function soundOn(): boolean {
+  return getSettings().soundEnabled
 }
 
 export function isSoundEnabled(): boolean {
-  return soundEnabled
+  return soundOn()
 }
 
 export function subscribeSound(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
+  return subscribeSettings(listener)
 }
 
 export function setSoundEnabled(next: boolean): void {
-  if (next === soundEnabled) return
-  soundEnabled = next
-  persistSoundEnabled()
+  if (next === soundOn()) return
+  persistSoundEnabled(next)
   if (next) {
     unlocked = true
     const ac = ensureContext()
@@ -70,19 +52,18 @@ export function setSoundEnabled(next: boolean): void {
   } else {
     stopAmbience()
   }
-  notifySoundChange()
 }
 
 /** Flip the switch, with a small click either way as feedback. */
 export function toggleSound(): boolean {
-  if (soundEnabled) {
+  if (soundOn()) {
     playCue('tick')
     setSoundEnabled(false)
   } else {
     setSoundEnabled(true)
     playCue('tick')
   }
-  return soundEnabled
+  return soundOn()
 }
 
 function makeNoiseBuffer(ac: AudioContext): AudioBuffer {
@@ -96,7 +77,7 @@ function makeNoiseBuffer(ac: AudioContext): AudioBuffer {
 }
 
 function ensureContext(): AudioContext | null {
-  if (!soundEnabled || !unlocked) return null
+  if (!soundOn() || !unlocked) return null
   if (ctx && ctx.state === 'closed') {
     // A closed context can never be revived; drop it so a fresh one (and a
     // fresh ambience bed) can be built on the next call.
@@ -138,7 +119,7 @@ function ensureContext(): AudioContext | null {
  * per-cue cooldown so rapid wheel/click streams never machine-gun.
  */
 function acquire(key: string, gapMs: number): AudioContext | null {
-  if (!soundEnabled || !unlocked) return null
+  if (!soundOn() || !unlocked) return null
   const now = performance.now()
   if (now - (lastPlayed.get(key) ?? -Infinity) < gapMs) return null
   const ac = ensureContext()
@@ -193,7 +174,7 @@ function scheduleBird(): void {
   if (!ambience) return
   const delay = 9000 + Math.random() * 15000
   ambience.birdTimer = window.setTimeout(() => {
-    if (!ambience || !ctx || !soundEnabled || document.hidden) return
+    if (!ambience || !ctx || !soundOn() || document.hidden) return
     birdChirp(ctx, ctx.currentTime + 0.02)
     scheduleBird()
   }, delay)
@@ -873,7 +854,7 @@ if (typeof window !== 'undefined') {
       stopAmbience()
       return
     }
-    if (!soundEnabled || !unlocked) return
+    if (!soundOn() || !unlocked) return
     const ac = ensureContext()
     if (ac) startAmbience(ac)
   })
