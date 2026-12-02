@@ -12,9 +12,160 @@ export const DEFAULT_PEN_RADIUS = 168
 export const PEN_EXPAND_STEP = 36
 export const MAX_PEN_RADIUS = 460
 export const PEN_MARGIN = 96
+/** The rancher must stay this far outside a fence to walk around it. */
+export const PEN_KEEP_FACTOR = 1.32
+export const PEN_KEEP_PAD = 30
+/** Extra gap between two pens' walkable keep circles: room for the rancher. */
+export const PEN_WALKWAY = 24
+/** Share of the pasture pens may cover before creating/expanding is denied. */
+export const PASTURE_CAPACITY_FILL = 0.6
 
 export function penRadius(pen: Pen): number {
   return pen.radius ?? DEFAULT_PEN_RADIUS
+}
+
+/** Radius the rancher keeps clear of a pen's fence. */
+export function penKeepRadius(radius: number): number {
+  return radius * PEN_KEEP_FACTOR + PEN_KEEP_PAD
+}
+
+/** Centre distance consumed by a pen when enforcing a walkable corridor. */
+export function penSpacingRadius(radius: number): number {
+  return penKeepRadius(radius) + PEN_WALKWAY / 2
+}
+
+/** Conservative circular footprint used for the pasture capacity budget. */
+export function penFootprintArea(radius: number): number {
+  const fence = radius * PEN_KEEP_FACTOR
+  return Math.PI * fence * fence
+}
+
+export function pastureUsedArea(pens: Pen[]): number {
+  return pens.reduce(
+    (sum, pen) => sum + penFootprintArea(penRadius(pen)),
+    0,
+  )
+}
+
+export function pastureOverCapacity(pens: Pen[]): boolean {
+  return (
+    pastureUsedArea(pens) >
+    WORLD_WIDTH * WORLD_HEIGHT * PASTURE_CAPACITY_FILL
+  )
+}
+
+/** Capacity check for a pen that does not exist yet. */
+export function pastureOverCapacityWithRadius(
+  pens: Pen[],
+  radius: number,
+): boolean {
+  return (
+    pastureUsedArea(pens) + penFootprintArea(radius) >
+    WORLD_WIDTH * WORLD_HEIGHT * PASTURE_CAPACITY_FILL
+  )
+}
+
+/**
+ * Whether a pen at (x, y, radius) leaves the rancher a corridor to every
+ * other pen and stays inside the pasture.
+ */
+export function penFitsWithCorridor(
+  pens: Pen[],
+  x: number,
+  y: number,
+  radius: number,
+  ignoreId?: string,
+): boolean {
+  const spacing = penSpacingRadius(radius)
+  if (
+    x < spacing ||
+    x > WORLD_WIDTH - spacing ||
+    y < spacing ||
+    y > WORLD_HEIGHT - spacing
+  ) {
+    return false
+  }
+  return pens.every((pen) => {
+    if (pen.id === ignoreId) return true
+    const need = spacing + penSpacingRadius(penRadius(pen))
+    return Math.hypot(pen.x - x, pen.y - y) >= need
+  })
+}
+
+/** Whether every pair of pens keeps the rancher corridor. */
+export function pensKeepCorridors(pens: Pen[], tolerance = 0.5): boolean {
+  for (let a = 0; a < pens.length; a += 1) {
+    for (let b = a + 1; b < pens.length; b += 1) {
+      const left = pens[a]
+      const right = pens[b]
+      const need =
+        penSpacingRadius(penRadius(left)) +
+        penSpacingRadius(penRadius(right))
+      if (
+        Math.hypot(left.x - right.x, left.y - right.y) <
+        need - tolerance
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+/**
+ * Whether any two fences overlap, using the actual irregular outlines.
+ * Used after a dynamic relayout to decide whether the whole pasture fits.
+ */
+export function pensOverlap(pens: Pen[]): boolean {
+  const shapes = pens.map((pen) => {
+    const samples = sampleSpline(penOutline(pen.seed, penRadius(pen)), 9).map(
+      (point) => ({ x: point.x + pen.x, y: point.y + pen.y }),
+    )
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    let reach = 0
+    for (const point of samples) {
+      if (point.x < minX) minX = point.x
+      if (point.x > maxX) maxX = point.x
+      if (point.y < minY) minY = point.y
+      if (point.y > maxY) maxY = point.y
+      const distance = Math.hypot(point.x - pen.x, point.y - pen.y)
+      if (distance > reach) reach = distance
+    }
+    return { pen, samples, minX, minY, maxX, maxY, reach }
+  })
+
+  for (let a = 0; a < shapes.length; a += 1) {
+    for (let b = a + 1; b < shapes.length; b += 1) {
+      const left = shapes[a]
+      const right = shapes[b]
+      if (
+        Math.hypot(left.pen.x - right.pen.x, left.pen.y - right.pen.y) >=
+        left.reach + right.reach
+      ) {
+        continue
+      }
+      if (
+        left.maxX < right.minX ||
+        right.maxX < left.minX ||
+        left.maxY < right.minY ||
+        right.maxY < left.minY
+      ) {
+        continue
+      }
+      if (
+        left.samples.some((point) => pointInPolygon(point, right.samples)) ||
+        right.samples.some((point) => pointInPolygon(point, left.samples)) ||
+        pointInPolygon({ x: left.pen.x, y: left.pen.y }, right.samples) ||
+        pointInPolygon({ x: right.pen.x, y: right.pen.y }, left.samples)
+      ) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 /** Irregular, hand-drawn feeling control points around the pen centre. */
@@ -281,8 +432,8 @@ export function relaxPens(pens: Pen[], anchorId?: string): Pen[] {
       const radius = penRadius(pen) + PEN_MARGIN
       return {
         ...pen,
-        x: clamp(pen.x, radius + 90, WORLD_WIDTH - radius - 90),
-        y: clamp(pen.y, radius + 90, WORLD_HEIGHT - radius - 90),
+        x: clamp(pen.x, radius, WORLD_WIDTH - radius),
+        y: clamp(pen.y, radius, WORLD_HEIGHT - radius),
       }
     })
   }
@@ -294,7 +445,7 @@ export function relaxPens(pens: Pen[], anchorId?: string): Pen[] {
     anchored: pen.id === anchorId,
   }))
 
-  for (let iteration = 0; iteration < 120; iteration += 1) {
+  for (let iteration = 0; iteration < 240; iteration += 1) {
     let moved = false
     for (let a = 0; a < items.length; a += 1) {
       for (let b = a + 1; b < items.length; b += 1) {
@@ -332,16 +483,11 @@ export function relaxPens(pens: Pen[], anchorId?: string): Pen[] {
     }
     for (const item of items) {
       if (item.anchored) continue
-      item.x = clamp(
-        item.x,
-        item.radius + 90,
-        WORLD_WIDTH - item.radius - 90,
-      )
-      item.y = clamp(
-        item.y,
-        item.radius + 90,
-        WORLD_HEIGHT - item.radius - 90,
-      )
+      // The margin already keeps the fence (and a little breathing room)
+      // inside the pasture, so no extra inset: wasting this ring used to
+      // shrink the usable area enough that crowded pastures overlapped.
+      item.x = clamp(item.x, item.radius, WORLD_WIDTH - item.radius)
+      item.y = clamp(item.y, item.radius, WORLD_HEIGHT - item.radius)
     }
     if (!moved) break
   }

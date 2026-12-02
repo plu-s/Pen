@@ -636,6 +636,11 @@ textarea {
       900px 700px at 88% 92%,
       rgba(56, 74, 36, 0.12),
       transparent 70%
+    ),
+    radial-gradient(
+      640px 460px at 72% 14%,
+      rgba(255, 249, 219, 0.13),
+      transparent 70%
     );
   pointer-events: none;
 }
@@ -810,11 +815,19 @@ textarea {
 .pen-art {
   display: block;
   overflow: visible;
+  /* The SVG box is much larger than the fence (it holds the sign too).
+     Only painted hit targets may receive pointer events; otherwise a pen
+     rendered later would swallow clicks on earlier pens' signs. */
+  pointer-events: none;
 }
 
 .pen-hit {
   pointer-events: all;
   cursor: pointer;
+}
+
+.pen-sign-hit {
+  pointer-events: all;
 }
 
 .pen-dirt-wide,
@@ -839,6 +852,7 @@ textarea {
 
 .pen-sign {
   cursor: pointer;
+  pointer-events: auto;
   outline: none;
   transition: filter 0.2s ease;
 }
@@ -2440,6 +2454,31 @@ textarea {
   height: 16px;
   transform: translateX(-50%);
   background: linear-gradient(#8b7250, rgba(139, 114, 80, 0.2));
+}
+
+.field-notice {
+  position: fixed;
+  z-index: 140;
+  left: 0;
+  right: 0;
+  bottom: 28px;
+  margin: 0 auto;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 10px 18px;
+  border: 1px solid #c9b58d;
+  border-radius: 5px;
+  background: linear-gradient(174deg, #f9f0da, #ebddc0);
+  box-shadow: 0 14px 32px rgba(32, 26, 12, 0.3),
+    0 2px 6px rgba(32, 26, 12, 0.16);
+  color: #4a3720;
+  font-family: var(--hand);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
 }
 
 .pen-menu button {

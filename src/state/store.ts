@@ -9,7 +9,12 @@ import {
   PEN_EXPAND_STEP,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  pastureOverCapacity,
+  pastureOverCapacityWithRadius,
+  penFitsWithCorridor,
   penRadius,
+  penSpacingRadius,
+  pensOverlap,
   relaxPens,
 } from '../world/geometry'
 import type {
@@ -20,6 +25,12 @@ import type {
 } from './types'
 
 const STORAGE_KEY = 'pen:ranch:v1'
+
+export const PASTURE_FULL_MESSAGE =
+  '牧场已经满了：牛马圈面积达到上限。先拆掉一些牛马圈，再创建或扩大吧。'
+export const NO_ROOM_MESSAGE = '牧场放不下啦：先拆掉一些牛马圈吧'
+export const MOVE_VIEW_MESSAGE =
+  '当前视野里没有足够的空地，先回到整片牧场或移动到别处再试。'
 
 export const ANIMAL_SCALE_MIN = 0.65
 export const ANIMAL_SCALE_MAX = 1.8
@@ -114,6 +125,7 @@ export interface FieldStore {
   confirm: ConfirmRequest | null
   searchOpen: boolean
   rancherMenu: boolean
+  notice: { id: number; message: string } | null
 
   createPen: (x: number, y: number) => void
   renamePen: (id: string, name: string) => void
@@ -140,6 +152,8 @@ export interface FieldStore {
   closeSearch: () => void
   openRancherMenu: () => void
   closeRancherMenu: () => void
+  showNotice: (message: string) => void
+  dismissNotice: () => void
   relayout: () => void
 }
 
@@ -195,6 +209,8 @@ function pensContainAnimal(pens: Pen[], animalId: string): boolean {
   )
 }
 
+let noticeSeq = 0
+
 export const useFieldStore = create<FieldStore>()(
   persist(
     (set, get) => ({
@@ -207,22 +223,32 @@ export const useFieldStore = create<FieldStore>()(
       confirm: null,
       searchOpen: false,
       rancherMenu: false,
+      notice: null,
 
       createPen: (x, y) => {
         const radius = DEFAULT_PEN_RADIUS
+        const spacing = penSpacingRadius(radius)
         const pen: Pen = {
           id: uid(),
           name: '新牛马圈',
           seed: randomSeed(),
-          x: clamp(x, radius + 160, WORLD_WIDTH - radius - 160),
-          y: clamp(y, radius + 160, WORLD_HEIGHT - radius - 160),
+          x: clamp(x, spacing, WORLD_WIDTH - spacing),
+          y: clamp(y, spacing, WORLD_HEIGHT - spacing),
           radius,
           animals: [],
           createdAt: Date.now(),
         }
-        const pens = relaxPens([...get().pens, pen])
+        const pens = get().pens
+        if (pastureOverCapacityWithRadius(pens, radius)) {
+          get().showNotice(PASTURE_FULL_MESSAGE)
+          return
+        }
+        if (!penFitsWithCorridor(pens, pen.x, pen.y, radius)) {
+          get().showNotice(NO_ROOM_MESSAGE)
+          return
+        }
         set({
-          pens,
+          pens: [...pens, pen],
           editingPenId: pen.id,
           focusedPenId: null,
           journalAnimalId: null,
@@ -250,18 +276,27 @@ export const useFieldStore = create<FieldStore>()(
           set({ penMenuId: null })
           return
         }
-        const grown = pens.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                radius: Math.min(
-                  MAX_PEN_RADIUS,
-                  item.radius + PEN_EXPAND_STEP,
-                ),
-              }
-            : item,
+        const grownRadius = Math.min(
+          MAX_PEN_RADIUS,
+          pen.radius + PEN_EXPAND_STEP,
         )
-        set({ pens: relaxPens(grown, id), penMenuId: null })
+        const grown: Pen = { ...pen, radius: grownRadius }
+        const candidate = pens.map((item) => (item.id === id ? grown : item))
+        if (pastureOverCapacity(candidate)) {
+          set({ penMenuId: null })
+          get().showNotice(PASTURE_FULL_MESSAGE)
+          return
+        }
+        // Grow in place and let the rest of the pasture settle around it,
+        // like before. The fit decision is global: if the whole layout still
+        // overlaps somewhere after pushing, refuse the expansion.
+        const relaxed = relaxPens(candidate, id)
+        if (pensOverlap(relaxed)) {
+          set({ penMenuId: null })
+          get().showNotice(NO_ROOM_MESSAGE)
+          return
+        }
+        set({ pens: relaxed, penMenuId: null })
         playCue('creak')
       },
 
@@ -555,6 +590,15 @@ export const useFieldStore = create<FieldStore>()(
 
       closeRancherMenu: () => {
         set({ rancherMenu: false })
+      },
+
+      showNotice: (message) => {
+        noticeSeq += 1
+        set({ notice: { id: noticeSeq, message } })
+      },
+
+      dismissNotice: () => {
+        set({ notice: null })
       },
 
       relayout: () => {

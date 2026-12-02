@@ -5,6 +5,7 @@ import { PenMenu } from './PenMenu'
 import { ConfirmSheet } from './ConfirmSheet'
 import { SignEditor } from './SignEditor'
 import { AnimalSearch } from './AnimalSearch'
+import { FieldNotice } from './FieldNotice'
 
 export function SceneOverlays() {
   useEffect(() => {
@@ -55,6 +56,7 @@ export function SceneOverlays() {
       <SignEditor />
       <ConfirmSheet />
       <AnimalSearch />
+      <FieldNotice />
     </>
   )
 }

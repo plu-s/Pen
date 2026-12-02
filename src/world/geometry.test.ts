@@ -4,12 +4,20 @@ import { mulberry32 } from '../lib/random'
 import {
   DEFAULT_PEN_RADIUS,
   PEN_MARGIN,
+  PEN_WALKWAY,
   WORLD_WIDTH,
   closestPointOnPolygon,
   gateGeometry,
   innerShape,
   overviewBounds,
+  pastureOverCapacity,
+  pastureOverCapacityWithRadius,
+  penFitsWithCorridor,
+  penKeepRadius,
   penOutline,
+  penSpacingRadius,
+  pensKeepCorridors,
+  pensOverlap,
   pointInPolygon,
   randomPointInPolygon,
   randomRoomyPointInPolygon,
@@ -160,7 +168,7 @@ describe('relaxPens', () => {
 
   it('pulls a lone pen back inside the world', () => {
     const relaxed = relaxPens([makePen({ x: 0, y: 0 })])
-    const keep = DEFAULT_PEN_RADIUS + PEN_MARGIN + 90
+    const keep = DEFAULT_PEN_RADIUS + PEN_MARGIN
     expect(relaxed[0].x).toBeGreaterThanOrEqual(keep)
     expect(relaxed[0].y).toBeGreaterThanOrEqual(keep)
     expect(relaxed[0].x).toBeLessThanOrEqual(WORLD_WIDTH - keep)
@@ -187,5 +195,88 @@ describe('overviewBounds', () => {
     const bounds = overviewBounds(pens)
     expect(bounds.minX).toBe(1200 - 200 - 130)
     expect(bounds.maxX).toBe(1200 + 200 + 130)
+  })
+})
+
+describe('pasture corridors', () => {
+  it('spacing adds half a walkway to the rancher keep radius', () => {
+    expect(penSpacingRadius(200)).toBeCloseTo(
+      penKeepRadius(200) + PEN_WALKWAY / 2,
+      6,
+    )
+  })
+
+  it('requires a corridor of every other pen and the world edge', () => {
+    const other = makePen({ id: 'other', x: 1800, y: 1200 })
+    const need = penSpacingRadius(DEFAULT_PEN_RADIUS) * 2
+    expect(
+      penFitsWithCorridor(
+        [other],
+        1800 + need - 1,
+        1200,
+        DEFAULT_PEN_RADIUS,
+      ),
+    ).toBe(false)
+    expect(
+      penFitsWithCorridor(
+        [other],
+        1800 + need + 1,
+        1200,
+        DEFAULT_PEN_RADIUS,
+      ),
+    ).toBe(true)
+    expect(
+      penFitsWithCorridor([], 0, 1200, DEFAULT_PEN_RADIUS),
+    ).toBe(false)
+  })
+
+  it('detects whether every pair keeps the corridor', () => {
+    const need = penSpacingRadius(DEFAULT_PEN_RADIUS) * 2
+    const far = [
+      makePen({ id: 'a', x: 1200, y: 1200 }),
+      makePen({ id: 'b', x: 1200 + need, y: 1200 }),
+    ]
+    expect(pensKeepCorridors(far)).toBe(true)
+    const close = [
+      makePen({ id: 'a', x: 1200, y: 1200 }),
+      makePen({ id: 'b', x: 1200 + need - 10, y: 1200 }),
+    ]
+    expect(pensKeepCorridors(close)).toBe(false)
+  })
+
+  it('detects overlapping fences across the whole pasture', () => {
+    const overlapping = [
+      makePen({ id: 'a', x: 1200, y: 1200 }),
+      makePen({ id: 'b', x: 1480, y: 1200 }),
+    ]
+    expect(pensOverlap(overlapping)).toBe(true)
+    const separated = [
+      makePen({ id: 'a', x: 1200, y: 1200 }),
+      makePen({ id: 'b', x: 1800, y: 1200 }),
+    ]
+    expect(pensOverlap(separated)).toBe(false)
+    expect(pensOverlap(relaxPens(overlapping))).toBe(false)
+  })
+})
+
+describe('pasture capacity', () => {
+  it('stays under the budget for a small herd of pens', () => {
+    const pens = Array.from({ length: 10 }, (_, index) =>
+      makePen({ id: `pen-${index}` }),
+    )
+    expect(pastureOverCapacity(pens)).toBe(false)
+    expect(
+      pastureOverCapacityWithRadius(pens, DEFAULT_PEN_RADIUS),
+    ).toBe(false)
+  })
+
+  it('reports a full pasture for many pens', () => {
+    const pens = Array.from({ length: 40 }, (_, index) =>
+      makePen({ id: `pen-${index}` }),
+    )
+    expect(pastureOverCapacity(pens)).toBe(true)
+    expect(
+      pastureOverCapacityWithRadius(pens, DEFAULT_PEN_RADIUS),
+    ).toBe(true)
   })
 })

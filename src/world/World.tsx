@@ -10,6 +10,9 @@ import {
 import {
   ANIMAL_SCALE_MAX,
   ANIMAL_SCALE_MIN,
+  MOVE_VIEW_MESSAGE,
+  NO_ROOM_MESSAGE,
+  PASTURE_FULL_MESSAGE,
   findAnimal,
   isAnimalDone,
   useFieldStore,
@@ -26,8 +29,10 @@ import {
   WORLD_WIDTH,
   gateGeometry,
   overviewBounds,
+  pastureOverCapacityWithRadius,
   penOutline,
   penRadius,
+  penSpacingRadius,
   sampleSpline,
 } from './geometry'
 import { cameraMotion } from './cameraMotion'
@@ -142,14 +147,14 @@ function findFreeSpot(
   pens: Pen[],
   center: { x: number; y: number },
   view?: { minX: number; maxX: number; minY: number; maxY: number },
-) {
+): { x: number; y: number } | null {
   const radius = DEFAULT_PEN_RADIUS
-  const margin = 150
+  const spacing = penSpacingRadius(radius)
   const consider = (x: number, y: number) => {
-    const worldMinX = radius + 160
-    const worldMaxX = WORLD_WIDTH - radius - 160
-    const worldMinY = radius + 160
-    const worldMaxY = WORLD_HEIGHT - radius - 160
+    const worldMinX = spacing
+    const worldMaxX = WORLD_WIDTH - spacing
+    const worldMinY = spacing
+    const worldMaxY = WORLD_HEIGHT - spacing
     const minX = view
       ? Math.min(worldMaxX, Math.max(worldMinX, view.minX))
       : worldMinX
@@ -168,7 +173,7 @@ function findFreeSpot(
     const free = pens.every(
       (pen) =>
         Math.hypot(pen.x - px, pen.y - py) >=
-        penRadius(pen) + radius + margin,
+        spacing + penSpacingRadius(penRadius(pen)),
     )
     return free ? { x: px, y: py } : null
   }
@@ -188,10 +193,23 @@ function findFreeSpot(
     }
   }
 
-  return {
-    x: clamp(center.x, radius + 160, WORLD_WIDTH - radius - 160),
-    y: clamp(center.y, radius + 160, WORLD_HEIGHT - radius - 160),
+  if (view) return null
+
+  // No view restriction (used to tell "move the camera" apart from "the
+  // pasture is full"): scan the whole pasture coarsely.
+  const columns = 14
+  const rows = 10
+  for (let row = 0; row <= rows; row += 1) {
+    for (let column = 0; column <= columns; column += 1) {
+      const spot = consider(
+        (WORLD_WIDTH * column) / columns,
+        (WORLD_HEIGHT * row) / rows,
+      )
+      if (spot) return spot
+    }
   }
+
+  return null
 }
 
 function AnimalHoverTag({ animal, hint }: { animal: Animal; hint?: boolean }) {
@@ -840,11 +858,15 @@ export function World() {
     if (useFieldStore.getState().rancherMenu) {
       useFieldStore.getState().closeRancherMenu()
     }
+    if (pastureOverCapacityWithRadius(pensRef.current, DEFAULT_PEN_RADIUS)) {
+      useFieldStore.getState().showNotice(PASTURE_FULL_MESSAGE)
+      return
+    }
     const camera = cameraRef.current
     const { w, h } = sizeRef.current
     const halfWidth = w / (2 * camera.zoom)
     const halfHeight = h / (2 * camera.zoom)
-    const inset = DEFAULT_PEN_RADIUS + 80
+    const inset = penSpacingRadius(DEFAULT_PEN_RADIUS)
     const spot = findFreeSpot(
       pensRef.current,
       { x: camera.x, y: camera.y },
@@ -855,6 +877,16 @@ export function World() {
         maxY: camera.y + halfHeight - inset,
       },
     )
+    if (!spot) {
+      const elsewhere = findFreeSpot(pensRef.current, {
+        x: camera.x,
+        y: camera.y,
+      })
+      useFieldStore
+        .getState()
+        .showNotice(elsewhere ? MOVE_VIEW_MESSAGE : NO_ROOM_MESSAGE)
+      return
+    }
     createPen(spot.x, spot.y)
   }
 
@@ -899,10 +931,11 @@ export function World() {
         <div
           className="ground-base"
           style={{
-            backgroundImage: `url(${textures.speckle}), radial-gradient(1200px 900px at 22% 12%, rgba(218, 226, 167, 0.5), transparent 62%), radial-gradient(1100px 820px at 84% 30%, rgba(92, 113, 62, 0.4), transparent 62%), radial-gradient(1500px 1050px at 52% 96%, rgba(200, 178, 116, 0.28), transparent 66%), linear-gradient(158deg, #aabd80 0%, #94a96b 46%, #a3b277 100%)`,
-            backgroundSize: '480px 480px, auto, auto, auto, auto',
+            backgroundImage: `url(${textures.speckle}), radial-gradient(1200px 900px at 22% 12%, rgba(218, 226, 167, 0.5), transparent 62%), radial-gradient(1100px 820px at 84% 30%, rgba(92, 113, 62, 0.4), transparent 62%), radial-gradient(1500px 1050px at 52% 96%, rgba(200, 178, 116, 0.28), transparent 66%), radial-gradient(760px 560px at 68% 18%, rgba(232, 228, 178, 0.18), transparent 70%), radial-gradient(860px 620px at 10% 74%, rgba(64, 86, 44, 0.18), transparent 72%), radial-gradient(640px 460px at 88% 64%, rgba(206, 190, 134, 0.16), transparent 70%), linear-gradient(158deg, #aabd80 0%, #94a96b 46%, #a3b277 100%)`,
+            backgroundSize:
+              '480px 480px, auto, auto, auto, auto, auto, auto, auto',
             backgroundRepeat:
-              'repeat, no-repeat, no-repeat, no-repeat, no-repeat',
+              'repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat',
           }}
         />
         <div className="cloud-layer" aria-hidden="true">

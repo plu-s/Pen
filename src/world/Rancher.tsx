@@ -16,6 +16,7 @@ import {
 import { cameraMotion } from './cameraMotion'
 import { clamp, mulberry32 } from '../lib/random'
 import {
+  penKeepRadius,
   penRadius,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -30,12 +31,9 @@ const VIEW_INSET_TOP = 122
 const VIEW_INSET_BOTTOM = 12
 /** How far beyond a fence the rancher is allowed to roam. */
 const PEN_HOME_MARGIN = 640
-/** Conservative clearance past the irregular fence: never step inside. */
-const PEN_KEEP_FACTOR = 1.32
-const PEN_KEEP_PAD = 30
 
 function penKeep(pen: Pen): number {
-  return penRadius(pen) * PEN_KEEP_FACTOR + PEN_KEEP_PAD
+  return penKeepRadius(penRadius(pen))
 }
 
 function freeOfPens(x: number, y: number, pens: Pen[]): boolean {
@@ -440,6 +438,49 @@ function RancherArt() {
           fill="#e9c49c"
           stroke="#4a3a28"
           strokeWidth="1.1"
+        />
+        {/* holstered revolver on the right hip */}
+        <path
+          d="M43.2 61 C45 60.6 47.4 60.6 48.8 61.2 L49.7 68.8 C49.9 70.7 48.4 71.9 46.2 71.9 C44 71.9 42.5 70.7 42.7 68.8 Z"
+          fill="#513420"
+          stroke="#2f2014"
+          strokeWidth="1.1"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M43.6 63.6 H48.4"
+          stroke="#7d5636"
+          strokeWidth="1"
+          strokeLinecap="round"
+        />
+        <circle
+          cx="48.9"
+          cy="59.9"
+          r="1.5"
+          fill="#93938c"
+          stroke="#454540"
+          strokeWidth="0.8"
+        />
+        <path
+          d="M45.2 57.4 C46 57 46.9 57.1 47.5 57.8 L49.2 60.6 C49.5 61.2 49.3 61.8 48.7 62.1 L46.6 62.9 C46 63.1 45.4 62.8 45.1 62.2 L44.1 59.6 C43.8 58.9 44.2 58.2 45.2 57.4 Z"
+          fill="#7a4a2a"
+          stroke="#33221a"
+          strokeWidth="1"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M45.6 58.4 L46.9 60.8"
+          stroke="#a2744c"
+          strokeWidth="0.8"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
+        <path
+          d="M47.5 57.5 L48.9 56.6 L50 57.4 L48.7 58.6 Z"
+          fill="#8e8e88"
+          stroke="#3c3c37"
+          strokeWidth="0.8"
+          strokeLinejoin="round"
         />
         {/* neck and red bandana */}
         <rect
