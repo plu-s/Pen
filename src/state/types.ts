@@ -25,11 +25,20 @@ export interface Pen {
   createdAt: number
 }
 
-export interface ConfirmRequest {
-  kind: 'delete-pen' | 'delete-animal' | 'add-animal'
-  penId: string
-  animalId?: string
+interface ConfirmBase {
   title: string
   message: string
   confirmLabel: string
+  cancelLabel?: string
 }
+
+export type ConfirmRequest =
+  | (ConfirmBase & {
+      kind: 'delete-pen' | 'delete-animal' | 'add-animal'
+      penId: string
+      animalId?: string
+    })
+  | (ConfirmBase & {
+      kind: 'custom'
+      onConfirm: () => void
+    })

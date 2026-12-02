@@ -38,7 +38,7 @@ export function ConfirmSheet() {
                 autoFocus
                 onClick={cancelConfirm}
               >
-                再想想
+                {confirm.cancelLabel ?? '再想想'}
               </button>
               <button className="stamp stamp--red" onClick={confirmDelete}>
                 {confirm.confirmLabel}

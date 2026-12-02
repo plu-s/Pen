@@ -24,7 +24,7 @@ import type {
   Pen,
 } from './types'
 
-const STORAGE_KEY = 'pen:ranch:v1'
+export const STORAGE_KEY = 'pen:ranch:v1'
 
 export const PASTURE_FULL_MESSAGE =
   '牧场已经满了：牛马圈面积达到上限。先拆掉一些牛马圈，再创建或扩大吧。'
@@ -146,6 +146,8 @@ export interface FieldStore {
   setEditingPen: (id: string | null) => void
   requestDeletePen: (id: string) => void
   requestDeleteAnimal: (penId: string, animalId: string) => void
+  requestConfirm: (confirm: ConfirmRequest) => void
+  importRanch: (rawPens: unknown) => boolean
   confirmDelete: () => void
   cancelConfirm: () => void
   openSearch: () => void
@@ -501,6 +503,32 @@ export const useFieldStore = create<FieldStore>()(
         playCue('paper-open')
       },
 
+      requestConfirm: (confirm) => {
+        set({ confirm })
+      },
+
+      importRanch: (rawPens) => {
+        if (!Array.isArray(rawPens) || rawPens.length > 5000) return false
+        const pens = rawPens
+          .map((raw, index) => normalizePen(raw, index))
+          .filter((pen): pen is Pen => pen !== null)
+        // Refuse a partially damaged file rather than silently dropping pens.
+        if (pens.length !== rawPens.length) return false
+        set({
+          pens: relaxPens(pens),
+          focusedPenId: null,
+          journalAnimalId: null,
+          selectedAnimalId: null,
+          penMenuId: null,
+          editingPenId: null,
+          confirm: null,
+          searchOpen: false,
+          rancherMenu: false,
+          notice: null,
+        })
+        return true
+      },
+
       confirmDelete: () => {
         const {
           confirm,
@@ -514,6 +542,14 @@ export const useFieldStore = create<FieldStore>()(
         if (confirm.kind === 'add-animal') {
           get().addAnimal(confirm.penId)
           set({ confirm: null })
+          return
+        }
+
+        if (confirm.kind === 'custom') {
+          const run = confirm.onConfirm
+          playCue('stamp')
+          set({ confirm: null })
+          run()
           return
         }
 

@@ -19,6 +19,29 @@ interface PendingWrite {
 
 const pending = new Map<string, PendingWrite>()
 
+type PersistErrorListener = (error: unknown) => void
+const errorListeners = new Set<PersistErrorListener>()
+
+/** Observe failed localStorage writes so the app can warn the user. */
+export function subscribePersistError(
+  listener: PersistErrorListener,
+): () => void {
+  errorListeners.add(listener)
+  return () => {
+    errorListeners.delete(listener)
+  }
+}
+
+function notifyPersistError(error: unknown): void {
+  for (const listener of errorListeners) {
+    try {
+      listener(error)
+    } catch {
+      // A failing listener must not break other writes.
+    }
+  }
+}
+
 function flushKey(key: string): void {
   const entry = pending.get(key)
   if (!entry) return
@@ -26,8 +49,9 @@ function flushKey(key: string): void {
   pending.delete(key)
   try {
     localStorage.setItem(key, entry.value)
-  } catch {
+  } catch (error) {
     // Storage unavailable: the in-memory state remains the source of truth.
+    notifyPersistError(error)
   }
 }
 
@@ -35,6 +59,11 @@ function flushAll(): void {
   for (const key of [...pending.keys()]) {
     flushKey(key)
   }
+}
+
+/** Flush queued writes now; used before reloading after an import. */
+export function flushPersistedStorage(): void {
+  flushAll()
 }
 
 if (typeof window !== 'undefined') {

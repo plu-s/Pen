@@ -9,6 +9,13 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import { useFieldStore } from '../state/store'
 import {
+  connectDataFile,
+  disconnectDataFile,
+  getFileSyncStatus,
+  resumeDataFile,
+  subscribeFileSync,
+} from '../state/fileSync'
+import {
   isSoundEnabled,
   subscribeSound,
   toggleSound,
@@ -861,6 +868,11 @@ export function RancherMenu({ onAddPen }: { onAddPen: () => void }) {
     isSoundEnabled,
     isSoundEnabled,
   )
+  const fileSync = useSyncExternalStore(
+    subscribeFileSync,
+    getFileSyncStatus,
+    getFileSyncStatus,
+  )
   const [position, setPosition] = useState({ left: 0, top: 0 })
 
   useLayoutEffect(() => {
@@ -875,7 +887,10 @@ export function RancherMenu({ onAddPen }: { onAddPen: () => void }) {
         12,
         window.innerWidth - width - 12,
       ),
-      top: Math.min(rect.bottom + 12, window.innerHeight - 190),
+      top: Math.max(
+        12,
+        Math.min(rect.bottom + 12, window.innerHeight - 300),
+      ),
     })
   }, [menuOpen])
 
@@ -934,6 +949,83 @@ export function RancherMenu({ onAddPen }: { onAddPen: () => void }) {
           >
             声音：{soundOn ? '开' : '关'}
           </button>
+          <span className="rancher-menu-sep" aria-hidden="true" />
+          {fileSync.state === 'idle' && (
+            <button
+              role="menuitem"
+              onClick={() => {
+                closeRancherMenu()
+                void connectDataFile()
+              }}
+            >
+              自动保存到文件…
+            </button>
+          )}
+          {fileSync.state === 'needs-permission' && (
+            <>
+              <span
+                className="rancher-menu-status"
+                title={fileSync.fileName}
+              >
+                数据文件等待授权
+              </span>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  closeRancherMenu()
+                  void resumeDataFile()
+                }}
+              >
+                继续写入数据文件…
+              </button>
+              <button role="menuitem" onClick={disconnectDataFile}>
+                断开数据文件
+              </button>
+            </>
+          )}
+          {fileSync.state === 'saving' && (
+            <span className="rancher-menu-status">正在写入数据文件…</span>
+          )}
+          {fileSync.state === 'connected' && (
+            <>
+              <span
+                className="rancher-menu-status"
+                title={fileSync.fileName}
+              >
+                数据文件：{fileSync.fileName}
+              </span>
+              <button role="menuitem" onClick={disconnectDataFile}>
+                断开数据文件
+              </button>
+            </>
+          )}
+          {fileSync.state === 'error' && (
+            <>
+              <span
+                className="rancher-menu-status"
+                title={fileSync.message}
+              >
+                {fileSync.message ?? '自动保存失败'}
+              </span>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  closeRancherMenu()
+                  void connectDataFile()
+                }}
+              >
+                重新选择数据文件…
+              </button>
+              <button role="menuitem" onClick={disconnectDataFile}>
+                断开数据文件
+              </button>
+            </>
+          )}
+          {fileSync.state === 'unsupported' && (
+            <span className="rancher-menu-status">
+              此浏览器不支持自动保存到文件
+            </span>
+          )}
         </motion.div>
       )}
     </AnimatePresence>
