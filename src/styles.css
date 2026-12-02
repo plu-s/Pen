@@ -1375,8 +1375,8 @@ textarea {
   }
 }
 
-.animal[data-temper="annoyed"] .animal-scale::before,
-.animal[data-temper="angry"] .animal-scale::before {
+.animal[data-temper="annoyed"] .animal-flip::before,
+.animal[data-temper="angry"] .animal-flip::before {
   content: "";
   position: absolute;
   left: -80px;
@@ -1394,7 +1394,7 @@ textarea {
   animation: animal-temper-aura 1.5s ease-in-out infinite alternate;
 }
 
-.animal[data-temper="angry"] .animal-scale::before {
+.animal[data-temper="angry"] .animal-flip::before {
   background: radial-gradient(
     closest-side,
     rgba(255, 42, 24, 0.46),
@@ -1780,11 +1780,12 @@ textarea {
   animation: animal-knockdown 3.6s cubic-bezier(0.3, 1.2, 0.5, 1) both;
 }
 
-/* The temper halo lives on the scale wrapper, so it must fall with the
-   body instead of staying upright while the animal is on the ground.
-   `80px 97.2px` is the same world point as the art's 50% 88% pivot, so
-   both elements swing around the animal's feet together. */
-.animal[data-knocked="true"] .animal-scale::before {
+/* The temper halo hangs on the flipped wrapper so it mirrors with the
+   animal's facing, and must fall with the body instead of staying upright
+   while the animal is on the ground. `80px 97.2px` is the same world point
+   as the art's 50% 88% pivot, so both elements swing around the animal's
+   feet together. */
+.animal[data-knocked="true"] .animal-flip::before {
   transform-origin: 80px 97.2px;
   animation: animal-knockdown 3.6s cubic-bezier(0.3, 1.2, 0.5, 1) both;
 }

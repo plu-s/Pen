@@ -245,13 +245,23 @@ interface RancherAgent {
 
 function RancherArt() {
   return (
-    <svg className="rancher-art" viewBox="0 0 64 112" aria-hidden="true" focusable="false">
+    <svg
+      className="rancher-art"
+      viewBox="0 0 64 112"
+      aria-hidden="true"
+      focusable="false"
+    >
       <defs>
         <radialGradient id="rancher-shadow">
           <stop offset="0" stopColor="#344120" stopOpacity="0.3" />
           <stop offset="0.65" stopColor="#344120" stopOpacity="0.12" />
           <stop offset="1" stopColor="#344120" stopOpacity="0" />
         </radialGradient>
+        <linearGradient id="rancher-hat" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#9a6238" />
+          <stop offset="0.55" stopColor="#7c4a2a" />
+          <stop offset="1" stopColor="#623920" />
+        </linearGradient>
       </defs>
       <ellipse
         className="rancher-shadow"
@@ -264,88 +274,285 @@ function RancherArt() {
       <g className="rancher-legs">
         <g className="rancher-leg rancher-leg-a">
           <rect
-            x="23"
-            y="66"
-            width="7.5"
-            height="36"
+            x="22.4"
+            y="63"
+            width="7.6"
+            height="30"
             rx="3.4"
-            fill="#4a4034"
-            stroke="#332b22"
-            strokeWidth="1.2"
+            fill="#4c5866"
+            stroke="#303a44"
+            strokeWidth="1.1"
           />
-          <rect x="22.6" y="96" width="8.3" height="6" rx="2.6" fill="#332b22" />
+          <path
+            d="M22.3 90.8 h7.8 v4 q0 1.5 1.8 2.5 l2.7 1.4 q1.2 .6 1.2 1.9 v0.6 H22.3 Z"
+            fill="#5c3a23"
+            stroke="#33221a"
+            strokeWidth="1.1"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M22.3 90.8 h7.8"
+            stroke="#7d5636"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
         </g>
         <g className="rancher-leg rancher-leg-b">
           <rect
-            x="33.5"
-            y="66"
-            width="7.5"
-            height="36"
+            x="33"
+            y="63"
+            width="7.6"
+            height="30"
             rx="3.4"
-            fill="#4a4034"
-            stroke="#332b22"
-            strokeWidth="1.2"
+            fill="#4c5866"
+            stroke="#303a44"
+            strokeWidth="1.1"
           />
-          <rect x="33.1" y="96" width="8.3" height="6" rx="2.6" fill="#332b22" />
+          <path
+            d="M32.9 90.8 h7.8 v4 q0 1.5 1.8 2.5 l2.7 1.4 q1.2 .6 1.2 1.9 v0.6 H32.9 Z"
+            fill="#5c3a23"
+            stroke="#33221a"
+            strokeWidth="1.1"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M32.9 90.8 h7.8"
+            stroke="#7d5636"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
         </g>
       </g>
       <g className="rancher-body">
-        {/* walking staff in the far hand */}
-        <path d="M14 34 L20 98" stroke="#8a6543" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-        <path d="M12.6 32.6 L15.4 35.4" stroke="#6a4b2e" strokeWidth="2.6" strokeLinecap="round" />
-        {/* coat */}
+        {/* shirt */}
         <path
-          d="M21 42 C18.5 52 17.5 62 20.5 70 L43.5 70 C46.5 62 45.5 52 43 42 C39 35.5 25 35.5 21 42 Z"
-          fill="#5d6f85"
-          stroke="#34332b"
-          strokeWidth="1.6"
+          d="M20.8 42.6 C18.8 50.4 18.4 58.4 20.3 66.2 L43.7 66.2 C45.6 58.4 45.2 50.4 43.2 42.6 C38.6 35.6 25.4 35.6 20.8 42.6 Z"
+          fill="#cbb58e"
+          stroke="#4a3a28"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        {/* leather vest, two panels with stitching */}
+        <path
+          d="M21.2 41.8 C19.3 49.6 19.1 57.8 20.7 66 L28.7 66 C27.7 57.4 28.1 48.6 29.5 40.4 C26.4 38.8 23.4 39.6 21.2 41.8 Z"
+          fill="#5b3e29"
+          stroke="#332218"
+          strokeWidth="1.2"
           strokeLinejoin="round"
         />
         <path
-          d="M27 37.5 C29 40 35 40 37 37.5 Z"
-          fill="#464f5e"
-          stroke="#34332b"
-          strokeWidth="0.8"
+          d="M42.8 41.8 C44.7 49.6 44.9 57.8 43.3 66 L35.3 66 C36.3 57.4 35.9 48.6 34.5 40.4 C37.6 38.8 40.6 39.6 42.8 41.8 Z"
+          fill="#5b3e29"
+          stroke="#332218"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
         />
-        {/* near arm */}
         <path
-          d="M40.5 44 C44.5 48 44 55 38.5 57.5 C36 55 36 49 38 45 Z"
-          fill="#54687d"
-          stroke="#34332b"
-          strokeWidth="1.3"
-        />
-        {/* head */}
-        <circle cx="32" cy="25" r="9.6" fill="#ecc9a2" stroke="#4a3a28" strokeWidth="1.4" />
-        <circle cx="28.6" cy="24.6" r="1.1" fill="#4a3a28" />
-        <circle cx="35.4" cy="24.6" r="1.1" fill="#4a3a28" />
-        <path
-          d="M30.4 29.6 C31.6 30.4 32.6 30.4 33.6 29.6"
+          d="M23.2 43.4 C21.8 50 21.7 56.8 22.7 63.8"
           fill="none"
-          stroke="#4a3a28"
+          stroke="#8d6a4a"
+          strokeWidth="0.9"
+          strokeDasharray="2 3"
+          opacity="0.8"
+        />
+        <path
+          d="M40.8 43.4 C42.2 50 42.3 56.8 41.3 63.8"
+          fill="none"
+          stroke="#8d6a4a"
+          strokeWidth="0.9"
+          strokeDasharray="2 3"
+          opacity="0.8"
+        />
+        {/* belt with a brass buckle */}
+        <rect
+          x="20"
+          y="63.2"
+          width="24"
+          height="4.8"
+          rx="1.3"
+          fill="#3a2919"
+          stroke="#241810"
           strokeWidth="1"
-          opacity="0.7"
+        />
+        <rect
+          x="29.2"
+          y="62.7"
+          width="5.6"
+          height="5.8"
+          rx="1.1"
+          fill="#d7b25f"
+          stroke="#8a6a2f"
+          strokeWidth="0.9"
+        />
+        <rect x="31.1" y="64.6" width="1.8" height="2" rx="0.5" fill="#3a2919" />
+        {/* lasso coiled at the hip */}
+        <g transform="translate(20.6 54.6) rotate(-22)">
+          <ellipse
+            rx="5.6"
+            ry="3.5"
+            fill="none"
+            stroke="#cbaa76"
+            strokeWidth="1.8"
+          />
+          <ellipse
+            rx="3.4"
+            ry="2"
+            fill="none"
+            stroke="#b3915f"
+            strokeWidth="1.4"
+          />
+        </g>
+        <path
+          d="M21.4 58.2 C22.6 60.4 23 62 22.7 63.6"
+          fill="none"
+          stroke="#b3915f"
+          strokeWidth="1.4"
           strokeLinecap="round"
         />
-        {/* straw hat */}
+        {/* far arm with hand on the lasso */}
         <path
-          d="M11.5 19 C17 12.6 47 12.6 52.5 19 C46.5 23.2 17.5 23.2 11.5 19 Z"
-          fill="#d9ba7a"
-          stroke="#5a4626"
+          d="M23.2 43.6 C20.3 47 19.5 52.4 21.2 55.8 C23.4 54 24.2 48.8 24.8 44.8 Z"
+          fill="#baa47c"
+          stroke="#4a3a28"
+          strokeWidth="1.1"
+          strokeLinejoin="round"
+        />
+        <circle
+          cx="21.2"
+          cy="56.2"
+          r="2.2"
+          fill="#e9c49c"
+          stroke="#4a3a28"
+          strokeWidth="1"
+        />
+        {/* near arm resting on the belt */}
+        <path
+          d="M40.6 42.8 C44.2 46.6 45.2 53.6 41.9 57.8 C39.1 55.4 38.7 48.4 39.2 44.2 Z"
+          fill="#baa47c"
+          stroke="#4a3a28"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <circle
+          cx="41.5"
+          cy="58.4"
+          r="2.5"
+          fill="#e9c49c"
+          stroke="#4a3a28"
+          strokeWidth="1.1"
+        />
+        {/* neck and red bandana */}
+        <rect
+          x="29"
+          y="32.6"
+          width="6"
+          height="5"
+          rx="2"
+          fill="#dfb38c"
+          stroke="#4a3a28"
+          strokeWidth="1"
+        />
+        <path
+          d="M26.6 36 L37.4 36 L32 43.6 Z"
+          fill="#b23a2c"
+          stroke="#7c261d"
+          strokeWidth="1.1"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M30.4 42.2 C31 44.6 31.2 46.8 30.8 49"
+          fill="none"
+          stroke="#8f2a1f"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        {/* head */}
+        <ellipse
+          cx="22.6"
+          cy="27"
+          rx="1.9"
+          ry="2.2"
+          fill="#e9c49c"
+          stroke="#4a3a28"
+          strokeWidth="1"
+        />
+        <ellipse
+          cx="41.4"
+          cy="27"
+          rx="1.9"
+          ry="2.2"
+          fill="#e9c49c"
+          stroke="#4a3a28"
+          strokeWidth="1"
+        />
+        <circle
+          cx="32"
+          cy="26"
+          r="9.4"
+          fill="#e9c49c"
+          stroke="#4a3a28"
+          strokeWidth="1.3"
+        />
+        <circle cx="28.8" cy="25.6" r="1.05" fill="#3b2a1a" />
+        <circle cx="35.2" cy="25.6" r="1.05" fill="#3b2a1a" />
+        <path
+          d="M30 29.2 C31 30.4 33 30.4 34 29.2"
+          fill="none"
+          stroke="#6a4529"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          opacity="0.9"
+        />
+        <path
+          d="M30.2 31.2 C31.1 31.9 32.9 31.9 33.8 31.2"
+          fill="none"
+          stroke="#4a3a28"
+          strokeWidth="0.9"
+          strokeLinecap="round"
+        />
+        {/* wide-brim cowboy hat */}
+        <path
+          d="M11.4 18.4 C15.2 13.7 22.4 12.1 32 12.1 C41.6 12.1 48.8 13.7 52.6 18.4 C47.8 21.9 40.6 23.3 32 23.3 C23.4 23.3 16.2 21.9 11.4 18.4 Z"
+          fill="url(#rancher-hat)"
+          stroke="#432715"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M14.4 18.4 C20.4 15.8 43.6 15.8 49.6 18.4"
+          fill="none"
+          stroke="#b07a4c"
+          strokeWidth="0.9"
+          opacity="0.55"
+        />
+        <path
+          d="M22.6 13.7 C22.4 7.4 25.2 4.3 32 4.3 C38.8 4.3 41.6 7.4 41.4 13.7 C38.2 15.5 25.8 15.5 22.6 13.7 Z"
+          fill="url(#rancher-hat)"
+          stroke="#432715"
           strokeWidth="1.4"
           strokeLinejoin="round"
         />
         <path
-          d="M22.5 13.6 C22.5 5.6 41.5 5.6 41.5 13.6 Z"
-          fill="#e3c489"
-          stroke="#5a4626"
-          strokeWidth="1.4"
+          d="M32.2 5.2 C31 8.2 31 11.6 31.9 13.9"
+          fill="none"
+          stroke="#57341d"
+          strokeWidth="1.2"
+          strokeLinecap="round"
         />
         <path
-          d="M15.5 17.8 C24 15.8 40 15.8 48.5 17.8"
+          d="M27.2 6.4 C27.7 9.2 27.9 11.6 27.7 13.5"
           fill="none"
-          stroke="#5a4626"
+          stroke="#57341d"
           strokeWidth="0.8"
-          opacity="0.4"
+          strokeLinecap="round"
+          opacity="0.55"
+        />
+        <path
+          d="M22.9 12.6 C27.4 14.5 36.6 14.5 41.1 12.6"
+          fill="none"
+          stroke="#b23a2c"
+          strokeWidth="2.3"
+          strokeLinecap="round"
         />
       </g>
     </svg>
