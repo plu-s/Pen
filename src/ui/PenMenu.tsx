@@ -66,9 +66,6 @@ export function PenMenu() {
           transition={{ type: 'spring', stiffness: 480, damping: 34 }}
         >
           <span className="pen-menu-rope" aria-hidden="true" />
-          <span className="pen-menu-name" style={{ fontFamily: '"KaiTi", serif' }}>
-            {pen.name}
-          </span>
           <button onClick={() => setEditingPen(pen.id)}>改个名字</button>
           <button
             disabled={pen.radius >= MAX_PEN_RADIUS}

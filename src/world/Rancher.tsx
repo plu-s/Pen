@@ -661,7 +661,6 @@ export function RancherMenu({ onAddPen }: { onAddPen: () => void }) {
           role="menu"
           aria-label="牧场主"
         >
-          <span className="rancher-menu-name">牧场主</span>
           <button
             role="menuitem"
             onClick={() => {

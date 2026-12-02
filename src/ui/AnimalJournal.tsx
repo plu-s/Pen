@@ -368,7 +368,7 @@ export function AnimalJournal() {
                   className="journal-notes"
                   aria-label="草料备注"
                   value={found.animal.notes}
-                  placeholder="喂点草料…（Markdown，Tab 誊清）"
+                  placeholder="支持Markdown格式，Tab键切换显示……"
                   maxLength={ANIMAL_NOTES_MAX}
                   onChange={(event) =>
                     updateAnimal(found.pen.id, found.animal.id, {

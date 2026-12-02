@@ -50,7 +50,6 @@ function normalizeAnimal(raw: unknown): Animal | null {
         ANIMAL_SCALE_MIN,
         ANIMAL_SCALE_MAX,
       )
-  const completed = scale >= ANIMAL_SCALE_MAX - 0.001
   return {
     id: source.id,
     kind,
@@ -60,8 +59,9 @@ function normalizeAnimal(raw: unknown): Animal | null {
         ? source.notes.slice(0, ANIMAL_NOTES_MAX)
         : '',
     scale,
-    // A full animal is satisfied; leftovers from old saves are cleared.
-    temper: completed ? 0 : clamp(numeric(source.temper, 0), 0, 1),
+    // A full animal is content, but its temper is kept so it comes back if
+    // the animal is made hungry again.
+    temper: clamp(numeric(source.temper, 0), 0, 1),
     seed: numeric(source.seed, randomSeed()),
     createdAt,
     updatedAt: numeric(source.updatedAt, createdAt),
@@ -347,8 +347,9 @@ export const useFieldStore = create<FieldStore>()(
               animal.id === animalId
                 ? {
                     ...animal,
-                    // A full animal has had enough; it stays calm.
-                    temper: isAnimalDone(animal) ? 0 : next,
+                    // A full animal keeps its temper dormant; feeding it
+                    // less later brings the original mood back.
+                    temper: isAnimalDone(animal) ? animal.temper : next,
                     updatedAt: Date.now(),
                   }
                 : animal,
@@ -361,7 +362,6 @@ export const useFieldStore = create<FieldStore>()(
         const next = Math.round(
           clamp(scale, ANIMAL_SCALE_MIN, ANIMAL_SCALE_MAX) * 100,
         ) / 100
-        const completed = next >= ANIMAL_SCALE_MAX - 0.001
         set({
           pens: updatePen(get().pens, penId, (pen) => ({
             ...pen,
@@ -370,7 +370,6 @@ export const useFieldStore = create<FieldStore>()(
                 ? {
                     ...animal,
                     scale: next,
-                    temper: completed ? 0 : animal.temper,
                     updatedAt: Date.now(),
                   }
                 : animal,

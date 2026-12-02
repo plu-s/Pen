@@ -202,7 +202,10 @@ export function AnimalBubbles() {
           const nextAt = nextAtRef.current.get(pen.id)
           if (nextAt === undefined) {
             const heat = pen.animals.reduce(
-              (highest, animal) => Math.max(highest, animal.temper),
+              (highest, animal) =>
+                isAnimalDone(animal)
+                  ? highest
+                  : Math.max(highest, animal.temper),
               0,
             )
             nextAtRef.current.set(

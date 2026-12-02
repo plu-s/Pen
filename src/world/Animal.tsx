@@ -188,10 +188,11 @@ export const AnimalView = memo(function AnimalView({
   pauseRef.current = inJournal
   doneRef.current = done
   herdHasAngryRef.current = pen.animals.some(
-    (item) => item.temper >= ANGRY_TEMPER,
+    (item) => !isAnimalDone(item) && item.temper >= ANGRY_TEMPER,
   )
   if (done) {
-    // A fully fed animal is content: no leftover temper.
+    // A full animal is content, but its stored temper is kept dormant so it
+    // comes back if the animal is made hungry again.
     temperRef.current = 0
     if (levelRef.current !== 'calm') {
       levelRef.current = 'calm'
@@ -199,6 +200,11 @@ export const AnimalView = memo(function AnimalView({
     }
   } else if (!holdRef.current) {
     temperRef.current = animal.temper
+    const level = temperLevelOf(animal.temper)
+    if (levelRef.current !== level) {
+      levelRef.current = level
+      setTemperLevel(level)
+    }
   }
 
   if (!agentRef.current) {

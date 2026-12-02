@@ -220,16 +220,6 @@ textarea {
   border-top: 1px solid #cbb58a;
 }
 
-.rancher-menu-name {
-  padding: 0 8px 7px;
-  margin-bottom: 3px;
-  border-bottom: 1px dashed rgba(118, 96, 60, 0.28);
-  font-family: var(--hand);
-  font-size: 16px;
-  font-weight: 700;
-  color: #4a3720;
-}
-
 .rancher-menu button {
   display: flex;
   align-items: center;
@@ -1371,17 +1361,17 @@ textarea {
 }
 
 .animal[data-temper="annoyed"] .animal-art {
-  animation: animal-annoyed-glow 1.5s ease-in-out infinite alternate;
+  animation: animal-annoyed-glow 1.3s ease-in-out infinite alternate;
 }
 
 @keyframes animal-annoyed-glow {
   from {
-    transform: rotate(-0.5deg);
-    filter: drop-shadow(0 0 4px rgba(196, 83, 47, 0.42));
+    transform: rotate(-0.6deg);
+    filter: drop-shadow(0 0 8px rgba(215, 68, 30, 0.72));
   }
   to {
-    transform: rotate(0.5deg);
-    filter: drop-shadow(0 0 9px rgba(196, 83, 47, 0.78));
+    transform: rotate(0.6deg);
+    filter: drop-shadow(0 0 18px rgba(226, 52, 20, 1));
   }
 }
 
@@ -1396,8 +1386,8 @@ textarea {
   border-radius: 50%;
   background: radial-gradient(
     closest-side,
-    rgba(196, 83, 47, 0.3),
-    rgba(196, 83, 47, 0.1) 58%,
+    rgba(196, 83, 47, 0.5),
+    rgba(196, 83, 47, 0.2) 58%,
     transparent 78%
   );
   pointer-events: none;
@@ -1787,6 +1777,15 @@ textarea {
 .animal[data-knocked="true"] .animal-art {
   transform-box: fill-box;
   transform-origin: 50% 88%;
+  animation: animal-knockdown 3.6s cubic-bezier(0.3, 1.2, 0.5, 1) both;
+}
+
+/* The temper halo lives on the scale wrapper, so it must fall with the
+   body instead of staying upright while the animal is on the ground.
+   `80px 97.2px` is the same world point as the art's 50% 88% pivot, so
+   both elements swing around the animal's feet together. */
+.animal[data-knocked="true"] .animal-scale::before {
+  transform-origin: 80px 97.2px;
   animation: animal-knockdown 3.6s cubic-bezier(0.3, 1.2, 0.5, 1) both;
 }
 
@@ -2440,18 +2439,6 @@ textarea {
   height: 16px;
   transform: translateX(-50%);
   background: linear-gradient(#8b7250, rgba(139, 114, 80, 0.2));
-}
-
-.pen-menu-name {
-  padding: 0 8px 7px;
-  margin-bottom: 3px;
-  border-bottom: 1px dashed rgba(118, 96, 60, 0.28);
-  font-size: 16px;
-  font-weight: 700;
-  color: #4a3720;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .pen-menu button {
