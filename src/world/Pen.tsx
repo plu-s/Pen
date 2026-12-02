@@ -9,10 +9,12 @@ import { motion } from 'framer-motion'
 import { useFieldStore } from '../state/store'
 import type { Pen } from '../state/types'
 import {
+  closestPointOnPolygon,
   gateGeometry,
   innerShape,
   penOutline,
   penRadius,
+  pointInPolygon,
   sampleSpline,
   smoothClosedPath,
   type Point,
@@ -43,6 +45,7 @@ export const PenView = memo(function PenView({
     const inner = innerShape(samples, 0.74)
     return {
       path: smoothClosedPath(controls),
+      outline: samples,
       gate,
       inner,
     }
@@ -109,9 +112,23 @@ export const PenView = memo(function PenView({
     y: (geometry.gate.sign.y / signLength) * addDistance,
   }
 
-  const handleDoubleClick = (event: ReactMouseEvent) => {
+  const handleDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     event.stopPropagation()
-    if (!focused) focusPen(pen.id)
+    if (focused) return
+    // The SVG's box is much larger than the fence (it also leaves room for
+    // the sign), so a double-click on open pasture inside that box must not
+    // count as a double-click on the pen. Only focus when the click lands
+    // inside the drawn fence.
+    const matrix = event.currentTarget.getScreenCTM()
+    if (!matrix) return
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+      matrix.inverse(),
+    )
+    const onFence =
+      pointInPolygon(point, geometry.outline) ||
+      closestPointOnPolygon(point, geometry.outline).distance <= 8
+    if (!onFence) return
+    focusPen(pen.id)
   }
 
   const openSignMenu = (event: ReactMouseEvent) => {

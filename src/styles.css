@@ -1021,9 +1021,11 @@ textarea {
   touch-action: none;
 }
 
-/* The animal itself is the affordance; keep focus ring off the hit box. */
+/* The animal itself is the affordance, so instead of an outer box the focus
+   ring hugs the body like the rancher's does. */
 .animal-hit:focus-visible {
-  outline: none;
+  outline: 2px dashed rgba(246, 240, 218, 0.9);
+  outline-offset: -8px;
 }
 
 .animal-layer.is-interactive .animal-art {
@@ -1098,6 +1100,18 @@ textarea {
 
 .anger-meter[data-level="angry"] .anger-meter-fill {
   box-shadow: 0 0 8px rgba(255, 42, 26, 0.7);
+}
+
+/* Threshold ticks: where 烦躁 (annoyed) and 暴躁 (angry) begin. They sit
+   above the fill so the bands stay readable at any anger level. */
+.anger-meter-split {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(59, 46, 28, 0.4);
+  box-shadow: 0 1px 0 rgba(251, 243, 223, 0.5);
+  pointer-events: none;
 }
 
 
@@ -1870,6 +1884,13 @@ textarea {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: #392c1a;
+}
+
+/* One-time affordance hint under the animal's name tag. */
+.hover-tag-hint {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: #a08c6c;
 }
 
 /* ---------- Animal speech bubbles ---------- */

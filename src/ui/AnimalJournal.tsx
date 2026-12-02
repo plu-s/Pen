@@ -7,7 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { findAnimal, isAnimalDone, useFieldStore } from '../state/store'
+import {
+  ANIMAL_NOTES_MAX,
+  findAnimal,
+  isAnimalDone,
+  useFieldStore,
+} from '../state/store'
 import { formatWhen } from '../lib/time'
 import { toggleTaskAt } from '../lib/markdown'
 import { clamp } from '../lib/random'
@@ -20,6 +25,15 @@ type NotesFocus = 'textarea' | 'view'
 const JOURNAL_SIZE_KEY = 'pen:journal-size:v1'
 const JOURNAL_MIN_WIDTH = 480
 const JOURNAL_MIN_HEIGHT = 340
+
+/**
+ * `field-sizing: content` (the no-JS way to make the notes grow with their
+ * content) is Chromium-only; elsewhere we fall back to measuring scrollHeight.
+ */
+const FIELD_SIZING_SUPPORTED =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('field-sizing: content')
 
 interface JournalSize {
   w: number
@@ -77,7 +91,20 @@ export function AnimalJournal() {
   const [journalSize, setJournalSize] = useState<JournalSize | null>(
     () => loadJournalSize(),
   )
+  // Tracked separately so a window resize re-clamps the *displayed* paper
+  // without destroying the remembered size (it stays in journalSize).
+  const [viewport, setViewport] = useState(() => ({
+    w: window.innerWidth,
+    h: window.innerHeight,
+  }))
   const soundedAnimalRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   // Paper for the journal itself: opening, closing, and switching entries.
   useEffect(() => {
@@ -88,7 +115,9 @@ export function AnimalJournal() {
   }, [found?.animal.id])
 
   // Every opening starts in the editor; only Tab switches to the rendered
-  // page. Render-phase reset so no stale mode flashes for a frame.
+  // page. Render-phase reset so no stale mode flashes for a frame. (Setting
+  // state during render is the React-endorsed "derived state" adjustment —
+  // it is guarded, so it cannot loop.)
   if (!found && lastNotesAnimalId !== null) {
     setLastNotesAnimalId(null)
   }
@@ -118,6 +147,23 @@ export function AnimalJournal() {
     if (target === 'textarea') notesRef.current?.focus()
     else notesViewRef.current?.focus()
   }, [notesMode])
+
+  // Fallback for browsers without `field-sizing: content`: size the notes
+  // area to its content (and re-measure when the paper width changes). The
+  // floor matches the CSS `min-height` on .journal-notes.
+  useEffect(() => {
+    if (FIELD_SIZING_SUPPORTED) return
+    const el = notesRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.max(300, el.scrollHeight)}px`
+  }, [
+    FIELD_SIZING_SUPPORTED,
+    found?.animal.id,
+    found?.animal.notes,
+    journalSize,
+    notesMode,
+  ])
 
   const switchNotesMode = (next: NotesMode, focus: NotesFocus) => {
     if (next === notesMode) {
@@ -223,11 +269,12 @@ export function AnimalJournal() {
     )
   }
 
-  // Clamp a remembered size against the current viewport at render time.
+  // Clamp a remembered size against the current viewport at render time;
+  // `viewport` is tracked so window resizes re-clamp while the journal is open.
   const sizeStyle = journalSize
     ? {
-        width: Math.min(journalSize.w, window.innerWidth - 64),
-        height: Math.min(journalSize.h, window.innerHeight - 64),
+        width: Math.min(journalSize.w, viewport.w - 64),
+        height: Math.min(journalSize.h, viewport.h - 64),
       }
     : undefined
 
@@ -321,7 +368,8 @@ export function AnimalJournal() {
                   className="journal-notes"
                   aria-label="草料备注"
                   value={found.animal.notes}
-                  placeholder="喂点草料…"
+                  placeholder="喂点草料…（Markdown，Tab 誊清）"
+                  maxLength={ANIMAL_NOTES_MAX}
                   onChange={(event) =>
                     updateAnimal(found.pen.id, found.animal.id, {
                       notes: event.target.value,

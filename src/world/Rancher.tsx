@@ -23,16 +23,16 @@ import {
 } from './geometry'
 import type { Pen } from '../state/types'
 
-const RANCHER_SPEED = 26
+const RANCHER_SPEED = 46
 /** World-space footprint: the sprite reaches 32 left/right and 104 up. */
 const VIEW_INSET_X = 48
 const VIEW_INSET_TOP = 122
 const VIEW_INSET_BOTTOM = 12
 /** How far beyond a fence the rancher is allowed to roam. */
-const PEN_HOME_MARGIN = 280
+const PEN_HOME_MARGIN = 640
 /** Conservative clearance past the irregular fence: never step inside. */
 const PEN_KEEP_FACTOR = 1.32
-const PEN_KEEP_PAD = 42
+const PEN_KEEP_PAD = 30
 
 function penKeep(pen: Pen): number {
   return penRadius(pen) * PEN_KEEP_FACTOR + PEN_KEEP_PAD
@@ -395,6 +395,7 @@ export const Rancher = memo(function Rancher({
   useEffect(() => {
     let frame = 0
     let last = performance.now()
+    let lastZ = -1
 
     const step = (now: number) => {
       if (cameraMotion.moving) {
@@ -472,7 +473,7 @@ export const Rancher = memo(function Rancher({
             const distance = Math.hypot(dx, dy)
             if (distance < 14) {
               agent.mode = 'stand'
-              agent.timer = 2 + agent.random() * 5
+              agent.timer = 0.9 + agent.random() * 2.6
               agent.vx = 0
               agent.vy = 0
             } else {
@@ -555,7 +556,11 @@ export const Rancher = memo(function Rancher({
           element.style.transform = `translate3d(${agent.x.toFixed(
             2,
           )}px, ${agent.y.toFixed(2)}px, 0)`
-          element.style.zIndex = String(600 + Math.round(agent.y))
+          const z = 600 + Math.round(agent.y)
+          if (z !== lastZ) {
+            lastZ = z
+            element.style.zIndex = String(z)
+          }
         }
         const flip = flipRef.current
         if (flip) {
@@ -590,8 +595,7 @@ export const Rancher = memo(function Rancher({
           onClick={openRancherMenu}
           onPointerDown={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
-          aria-label="牧场主：找牛马马、新建牛马圈"
-          title="牧场主：找牛马马、新建牛马圈"
+          aria-label="牧场主：找牛马、新建牛马圈"
         >
           <RancherArt />
         </button>

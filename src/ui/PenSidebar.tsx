@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { findPen, isAnimalDone, useFieldStore } from '../state/store'
-import { ANNOYED_TEMPER, temperLevelOf } from '../lib/temper'
+import { ANGRY_TEMPER, ANNOYED_TEMPER, temperLevelOf } from '../lib/temper'
 import type { Animal } from '../state/types'
 
 type AnimalGroupKey = 'angry' | 'calm' | 'done'
@@ -28,8 +28,14 @@ function groupAnimals(animals: Animal[]): AnimalGroup[] {
   }
   // The grumpiest animal sits closest to the top.
   angry.sort((a, b) => b.temper - a.temper)
+  // The header names the dominant mood in the group, matching the row dots:
+  // orange (烦躁) when only mildly grumpy animals are present, red (暴躁)
+  // once a truly furious one joins them.
+  const angryLabel = angry.some((animal) => animal.temper >= ANGRY_TEMPER)
+    ? '暴躁'
+    : '烦躁'
   return [
-    { key: 'angry' as const, label: '暴躁', animals: angry },
+    { key: 'angry' as const, label: angryLabel, animals: angry },
     { key: 'calm' as const, label: '普通', animals: calm },
     { key: 'done' as const, label: '已吃饱', animals: done },
   ].filter((group) => group.animals.length > 0)

@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import { playCue } from '../audio/sound'
 import { clamp, randomSeed, uid } from '../lib/random'
+import { debouncedLocalStorage } from './persistStorage'
 import {
   DEFAULT_PEN_RADIUS,
   MAX_PEN_RADIUS,
@@ -23,7 +24,8 @@ const STORAGE_KEY = 'pen:ranch:v1'
 export const ANIMAL_SCALE_MIN = 0.65
 export const ANIMAL_SCALE_MAX = 1.8
 const ANIMAL_TITLE_MAX = 200
-const ANIMAL_NOTES_MAX = 5000
+/** Hard cap on notes; mirrored by the journal textarea's maxLength. */
+export const ANIMAL_NOTES_MAX = 5000
 const DEFAULT_TITLES = ['新牛', '新马']
 
 function numeric(value: unknown, fallback: number): number {
@@ -134,7 +136,6 @@ export interface FieldStore {
   requestDeleteAnimal: (penId: string, animalId: string) => void
   confirmDelete: () => void
   cancelConfirm: () => void
-  dismissFloating: () => void
   openSearch: () => void
   closeSearch: () => void
   openRancherMenu: () => void
@@ -533,10 +534,6 @@ export const useFieldStore = create<FieldStore>()(
         set({ confirm: null })
       },
 
-      dismissFloating: () => {
-        set({ penMenuId: null })
-      },
-
       openSearch: () => {
         playCue('paper-open')
         set({
@@ -568,6 +565,9 @@ export const useFieldStore = create<FieldStore>()(
     {
       name: STORAGE_KEY,
       version: 1,
+      // Bursty updates (journal typing, wheel-scaling an animal) are coalesced
+      // before reaching localStorage; see persistStorage.ts.
+      storage: createJSONStorage(() => debouncedLocalStorage),
       partialize: (state) => ({
         pens: state.pens,
       }),

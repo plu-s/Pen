@@ -163,6 +163,18 @@ export function AnimalBubbles() {
       const now = performance.now()
       const state = useFieldStore.getState()
       const penIds = new Set(pensRef.current.map((pen) => pen.id))
+      // Prune bookkeeping for pens and animals that no longer exist, so the
+      // maps never grow without bound over a long session.
+      for (const penId of nextAtRef.current.keys()) {
+        if (!penIds.has(penId)) nextAtRef.current.delete(penId)
+      }
+      const liveAnimalIds = new Set<string>()
+      for (const pen of pensRef.current) {
+        for (const animal of pen.animals) liveAnimalIds.add(animal.id)
+      }
+      for (const animalId of lastSpokeRef.current.keys()) {
+        if (!liveAnimalIds.has(animalId)) lastSpokeRef.current.delete(animalId)
+      }
       let changed = false
 
       const alive = bubblesRef.current.filter((bubble) => {

@@ -97,6 +97,14 @@ function makeNoiseBuffer(ac: AudioContext): AudioBuffer {
 
 function ensureContext(): AudioContext | null {
   if (!soundEnabled || !unlocked) return null
+  if (ctx && ctx.state === 'closed') {
+    // A closed context can never be revived; drop it so a fresh one (and a
+    // fresh ambience bed) can be built on the next call.
+    ctx = null
+    master = null
+    noise = null
+    ambience = null
+  }
   if (!ctx) {
     const Ctor =
       window.AudioContext ??
@@ -122,7 +130,6 @@ function ensureContext(): AudioContext | null {
   if (ctx.state === 'suspended') {
     void ctx.resume().catch(() => undefined)
   }
-  if (ctx.state === 'closed') return null
   return ctx
 }
 

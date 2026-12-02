@@ -6,6 +6,7 @@ import type { Animal, Pen } from '../state/types'
 import { clamp, mulberry32 } from '../lib/random'
 import {
   ANGRY_TEMPER,
+  ANNOYED_TEMPER,
   temperLevelOf,
   type TemperLevel,
 } from '../lib/temper'
@@ -149,6 +150,14 @@ export const AnimalView = memo(function AnimalView({
   const pauseRef = useRef(false)
   const done = isAnimalDone(animal)
   const doneRef = useRef(done)
+  /**
+   * Whether any herdmate is angry (per the store). Gates the per-frame
+   * knock-over scan: with a calm herd the whole pass is skipped. It is a
+   * render-time snapshot, which is safe — only a charging (angry AND moving)
+   * mate can knock, and an uncommitted angry temper only exists mid-hold,
+   * when the holder is standing still.
+   */
+  const herdHasAngryRef = useRef(false)
   const modeRef = useRef<AnimalMode>('idle')
   const agentRef = useRef<Agent | null>(null)
   const temperRef = useRef(animal.temper)
@@ -178,6 +187,9 @@ export const AnimalView = memo(function AnimalView({
   scaleRef.current = animal.scale
   pauseRef.current = inJournal
   doneRef.current = done
+  herdHasAngryRef.current = pen.animals.some(
+    (item) => item.temper >= ANGRY_TEMPER,
+  )
   if (done) {
     // A fully fed animal is content: no leftover temper.
     temperRef.current = 0
@@ -232,6 +244,11 @@ export const AnimalView = memo(function AnimalView({
   useEffect(() => {
     let frame = 0
     let last = performance.now()
+    // Cache the hit element for the anger meter (re-queried only if detached)
+    // and the last z-index we wrote, so frames without a row change skip the
+    // DOM writes entirely.
+    let meterTarget: Element | null = null
+    let lastZ = -1
 
     const step = (now: number) => {
       if (cameraMotion.moving) {
@@ -284,12 +301,16 @@ export const AnimalView = memo(function AnimalView({
       const temper = temperRef.current
 
       // A charging furious animal simply bowls ordinary herdmates over.
+      // (Herd scans are O(n) per animal per frame — fine for tens of heads.
+      // Beyond a few hundred per pen, bucket positions into a spatial grid
+      // instead of iterating the whole map.)
       if (
         !doneRef.current &&
         !pauseRef.current &&
         !hold &&
         !knockedUntilRef.current &&
         temper < ANGRY_TEMPER &&
+        herdHasAngryRef.current &&
         now >= nextKnockAtRef.current
       ) {
         for (const [id, mate] of herd) {
@@ -520,7 +541,11 @@ export const AnimalView = memo(function AnimalView({
         element.style.transform = `translate3d(${current.x.toFixed(
           2,
         )}px, ${current.y.toFixed(2)}px, 0)`
-        element.style.zIndex = String(600 + Math.round(current.y))
+        const z = 600 + Math.round(current.y)
+        if (z !== lastZ) {
+          lastZ = z
+          element.style.zIndex = String(z)
+        }
       }
       const flip = flipRef.current
       if (flip) {
@@ -529,11 +554,13 @@ export const AnimalView = memo(function AnimalView({
       }
       const meter = meterRef.current
       if (hold && meter) {
-        const hit = document.querySelector(
-          `[data-animal-id="${animal.id}"] .animal-hit`,
-        )
-        if (hit) {
-          const rect = hit.getBoundingClientRect()
+        if (!meterTarget || !meterTarget.isConnected) {
+          meterTarget = document.querySelector(
+            `[data-animal-id="${animal.id}"] .animal-hit`,
+          )
+        }
+        if (meterTarget) {
+          const rect = meterTarget.getBoundingClientRect()
           let left = rect.right + 12
           if (left > window.innerWidth - 28) left = rect.left - 28
           const top = Math.min(
@@ -713,6 +740,14 @@ export const AnimalView = memo(function AnimalView({
             <span className="anger-meter-tip" />
             <span className="anger-meter-track">
               <span className="anger-meter-fill" />
+              <span
+                className="anger-meter-split"
+                style={{ bottom: `${ANNOYED_TEMPER * 100}%` }}
+              />
+              <span
+                className="anger-meter-split"
+                style={{ bottom: `${ANGRY_TEMPER * 100}%` }}
+              />
             </span>
           </div>,
           document.body,

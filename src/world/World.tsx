@@ -49,6 +49,16 @@ const MAX_ZOOM = 2.4
 /** Focus transitions may push closer so the pen fills the whole viewport. */
 const FOCUS_MAX_ZOOM = 6
 const CAMERA_IDLE_MS = 200
+/** One-time "scroll here to set progress" hint, dismissed by first use. */
+const WHEEL_HINT_KEY = 'pen:wheel-hint:v1'
+
+function readWheelHintDismissed(): boolean {
+  try {
+    return localStorage.getItem(WHEEL_HINT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 function minZoomFor(width: number, height: number) {
   if (!width || !height) return MIN_ZOOM
@@ -178,16 +188,13 @@ function findFreeSpot(
     }
   }
 
-  const fallback = consider(center.x, center.y)
-  if (fallback) return fallback
-
   return {
     x: clamp(center.x, radius + 160, WORLD_WIDTH - radius - 160),
     y: clamp(center.y, radius + 160, WORLD_HEIGHT - radius - 160),
   }
 }
 
-function AnimalHoverTag({ animal }: { animal: Animal }) {
+function AnimalHoverTag({ animal, hint }: { animal: Animal; hint?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -237,6 +244,7 @@ function AnimalHoverTag({ animal }: { animal: Animal }) {
       <span className="hover-tag-title" style={{ fontFamily: '"KaiTi", serif' }}>
         {animal.title || '无题'}
       </span>
+      {hint && <span className="hover-tag-hint">滚轮停在身上可调进度</span>}
     </div>
   )
 }
@@ -306,6 +314,10 @@ export function World() {
 
   const [dimensions, setDimensions] = useState({ w: 0, h: 0 })
   const [hoveredAnimalId, setHoveredAnimalId] = useState<string | null>(null)
+  const [wheelHintDismissed, setWheelHintDismissed] =
+    useState(readWheelHintDismissed)
+  const wheelHintRef = useRef(wheelHintDismissed)
+  wheelHintRef.current = wheelHintDismissed
   const [gauge, setGauge] = useState<{
     x: number
     y: number
@@ -326,7 +338,8 @@ export function World() {
     }
   }, [])
 
-  const applyCamera = useCallback(() => {    const world = worldRef.current
+  const applyCamera = useCallback(() => {
+    const world = worldRef.current
     if (!world) return
     const { w, h } = sizeRef.current
     const camera = cameraRef.current
@@ -655,6 +668,17 @@ export function World() {
         const wasDone = isAnimalDone(animal)
         if (state.penMenuId) state.setPenMenu(null)
         state.setAnimalScale(penId, animalId, next)
+        // The first wheel-on-animal doubles as the discoverability lesson:
+        // once the user has done it, the hover hint goes away for good.
+        if (!wheelHintRef.current) {
+          wheelHintRef.current = true
+          try {
+            localStorage.setItem(WHEEL_HINT_KEY, '1')
+          } catch {
+            // Storage unavailable: dismiss for this visit only.
+          }
+          setWheelHintDismissed(true)
+        }
         playMunch(
           (next - ANIMAL_SCALE_MIN) / (ANIMAL_SCALE_MAX - ANIMAL_SCALE_MIN),
         )
@@ -702,7 +726,17 @@ export function World() {
       if (event.key !== 'f' && event.key !== 'F') return
       if (isTypingTarget(target)) return
       const state = useFieldStore.getState()
-      if (state.confirm || state.journalAnimalId || state.editingPenId) return
+      // Plain F only acts on a clear field: no dialog, menu or sheet open.
+      if (
+        state.confirm ||
+        state.journalAnimalId ||
+        state.editingPenId ||
+        state.searchOpen ||
+        state.rancherMenu ||
+        state.penMenuId
+      ) {
+        return
+      }
       if (state.focusedPenId) {
         overviewCameraRef.current = null
         state.focusPen(null)
@@ -910,6 +944,7 @@ export function World() {
           <AnimalHoverTag
             key={`hover-${showHover.animal.id}`}
             animal={showHover.animal}
+            hint={!wheelHintDismissed}
           />
         )}
 
