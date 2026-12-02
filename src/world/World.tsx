@@ -54,6 +54,8 @@ const MAX_ZOOM = 2.4
 /** Focus transitions may push closer so the pen fills the whole viewport. */
 const FOCUS_MAX_ZOOM = 6
 const CAMERA_IDLE_MS = 200
+/** Breathing room between the paper sidebar and the focused pen. */
+const PEN_SIDEBAR_GAP = 16
 /** One-time "scroll here to set progress" hint, dismissed by first use. */
 const WHEEL_HINT_KEY = 'pen:wheel-hint:v1'
 
@@ -74,17 +76,46 @@ function minZoomFor(width: number, height: number) {
   )
 }
 
-function clampCamera(camera: Camera, width: number, height: number) {
+function clampCamera(
+  camera: Camera,
+  width: number,
+  height: number,
+  overscrollLeft = 0,
+) {
   const halfWidth = width / (2 * camera.zoom)
   const halfHeight = height / (2 * camera.zoom)
+  // A focused pen may sit next to the left pasture edge while the paper
+  // sidebar hangs over the viewport. Let the camera peek past that edge by
+  // exactly the sidebar lane so the pen can sit beside the paper; the gap
+  // stays hidden underneath the sidebar.
+  const minX = halfWidth - Math.max(0, overscrollLeft) / camera.zoom
+  // When the pasture is narrower than the viewport the normal range is empty
+  // and the camera simply centres it; a focus overscroll may open it again.
+  const maxX = WORLD_WIDTH - halfWidth
   camera.x =
-    halfWidth * 2 >= WORLD_WIDTH
-      ? WORLD_WIDTH / 2
-      : clamp(camera.x, halfWidth, WORLD_WIDTH - halfWidth)
+    minX > maxX ? WORLD_WIDTH / 2 : clamp(camera.x, minX, maxX)
   camera.y =
     halfHeight * 2 >= WORLD_HEIGHT
       ? WORLD_HEIGHT / 2
       : clamp(camera.y, halfHeight, WORLD_HEIGHT - halfHeight)
+}
+
+/**
+ * Screen-space lane the focused-pen paper sidebar occupies on the left.
+ * Measured from the live element so the ≤900px width stays in sync; the
+ * fallback mirrors the CSS for the rare frame before it mounts.
+ */
+function sidebarLanePx(): number {
+  const sidebar = document.querySelector<HTMLElement>('.pen-sidebar')
+  if (sidebar) {
+    const style = getComputedStyle(sidebar)
+    const left = parseFloat(style.left) || 0
+    const width = parseFloat(style.width) || sidebar.offsetWidth
+    if (width > 0) return left + width + PEN_SIDEBAR_GAP
+  }
+  return window.matchMedia('(max-width: 900px)').matches
+    ? 14 + 214 + PEN_SIDEBAR_GAP
+    : 26 + 260 + PEN_SIDEBAR_GAP
 }
 
 interface PenViewBounds {
@@ -326,6 +357,8 @@ export function World() {
   const overviewCameraRef = useRef<Camera | null>(null)
   const previousFocusRef = useRef<string | null>(focusedPenId)
   const focusPenRef = useRef(focusedPenId)
+  /** Sidebar lane the focused camera may overscroll on the left; 0 otherwise. */
+  const focusLaneRef = useRef(0)
   const lastAddRef = useRef(0)
   const didInitialFitRef = useRef(false)
   focusPenRef.current = focusedPenId
@@ -393,19 +426,21 @@ export function World() {
   }, [])
 
   const flyTo = useCallback(
-    (target: Camera, animate = true) => {
+    (target: Camera, animate = true, onDone?: () => void) => {
       cancelFly()
       cancelZoom()
       const { w, h } = sizeRef.current
       if (!w || !h) {
         cameraRef.current = { ...target }
+        onDone?.()
         return
       }
       const clampedTarget = { ...target }
-      clampCamera(clampedTarget, w, h)
+      clampCamera(clampedTarget, w, h, focusLaneRef.current)
       if (!animate) {
         cameraRef.current = { ...clampedTarget }
         applyCamera()
+        onDone?.()
         return
       }
       const from = { ...cameraRef.current }
@@ -422,11 +457,14 @@ export function World() {
           Math.log(from.zoom) +
             (Math.log(clampedTarget.zoom) - Math.log(from.zoom)) * e,
         )
-        clampCamera(camera, w, h)
+        clampCamera(camera, w, h, focusLaneRef.current)
         applyCamera()
         markCameraMoving()
         if (t < 1) flyRef.current = requestAnimationFrame(step)
-        else flyRef.current = null
+        else {
+          flyRef.current = null
+          onDone?.()
+        }
       }
       flyRef.current = requestAnimationFrame(step)
     },
@@ -434,7 +472,7 @@ export function World() {
   )
 
   const fitOverview = useCallback(
-    (animate = true) => {
+    (animate = true, onDone?: () => void) => {
       const { w, h } = sizeRef.current
       if (!w || !h) return
       const bounds = overviewBounds(pensRef.current)
@@ -453,6 +491,7 @@ export function World() {
           zoom,
         },
         animate,
+        onDone,
       )
     },
     [flyTo],
@@ -462,22 +501,41 @@ export function World() {
     (pen: Pen, animate = true) => {
       const { w, h } = sizeRef.current
       if (!w || !h) return
-      // Fill the viewport with the whole pen — fence and name sign — leaving
-      // only a thin margin, and centre on those bounds rather than the fence.
+      // The paper sidebar hangs over the left of the viewport while a pen is
+      // focused, so fit the whole pen — fence and name sign — into the clear
+      // area beside it instead of the full window.
+      const lane = sidebarLanePx()
+      focusLaneRef.current = lane
       const bounds = penViewBounds(pen)
       const inset = 10
       const zoom = clamp(
         Math.min(
-          (w - inset * 2) / Math.max(1, bounds.maxX - bounds.minX),
+          (w - lane - inset) / Math.max(1, bounds.maxX - bounds.minX),
           (h - inset * 2) / Math.max(1, bounds.maxY - bounds.minY),
         ),
         0.65,
         FOCUS_MAX_ZOOM,
       )
+      const centerX = pen.x + (bounds.minX + bounds.maxX) / 2
+      const centerY = pen.y + (bounds.minY + bounds.maxY) / 2
+      // Near the left pasture edge the normal clamp pushes the pen under the
+      // paper. Start from that clamped position and nudge the camera just
+      // enough to clear the sidebar — the pasture edge stays hidden behind
+      // it, so no empty ground shows up.
+      const halfWidth = w / (2 * zoom)
+      const clampedX =
+        halfWidth * 2 >= WORLD_WIDTH
+          ? WORLD_WIDTH / 2
+          : clamp(centerX, halfWidth, WORLD_WIDTH - halfWidth)
+      const screenLeft = w / 2 + (pen.x + bounds.minX - clampedX) * zoom
+      const cameraX =
+        screenLeft < lane
+          ? clampedX - (lane - screenLeft) / zoom
+          : clampedX
       flyTo(
         {
-          x: pen.x + (bounds.minX + bounds.maxX) / 2,
-          y: pen.y + (bounds.minY + bounds.maxY) / 2,
+          x: cameraX,
+          y: centerY,
           zoom,
         },
         animate,
@@ -500,7 +558,7 @@ export function World() {
       camera.zoom = goal
       camera.x = anchor.worldX - anchor.localX / goal
       camera.y = anchor.worldY - anchor.localY / goal
-      clampCamera(camera, w, h)
+      clampCamera(camera, w, h, focusLaneRef.current)
       applyCamera()
       markCameraMoving()
       zoomRafRef.current = null
@@ -512,7 +570,7 @@ export function World() {
     camera.zoom = next
     camera.x = anchor.worldX - anchor.localX / next
     camera.y = anchor.worldY - anchor.localY / next
-    clampCamera(camera, w, h)
+    clampCamera(camera, w, h, focusLaneRef.current)
     applyCamera()
     markCameraMoving()
     zoomRafRef.current = requestAnimationFrame(stepZoom)
@@ -520,6 +578,7 @@ export function World() {
 
   const wheelZoom = useCallback(
     (clientX: number, clientY: number, deltaY: number) => {
+      if (!focusPenRef.current) focusLaneRef.current = 0
       const viewport = viewportRef.current
       if (!viewport) return
       const rect = viewport.getBoundingClientRect()
@@ -601,11 +660,12 @@ export function World() {
     }
     // Later viewport resizes keep the user's camera; only re-clamp it.
     const camera = cameraRef.current
+    if (focusPenRef.current) focusLaneRef.current = sidebarLanePx()
     camera.zoom = Math.max(
       camera.zoom,
       minZoomFor(dimensions.w, dimensions.h),
     )
-    clampCamera(camera, dimensions.w, dimensions.h)
+    clampCamera(camera, dimensions.w, dimensions.h, focusLaneRef.current)
     applyCamera()
   }, [dimensions.w, dimensions.h, fitOverview, fitPen, applyCamera])
 
@@ -623,8 +683,13 @@ export function World() {
     } else {
       const saved = overviewCameraRef.current
       overviewCameraRef.current = null
-      if (saved) flyTo(saved, true)
-      else fitOverview(true)
+      // Keep the sidebar exception while the camera flies out, so the first
+      // frame doesn't snap back under the paper; drop it once we're home.
+      const done = () => {
+        if (!focusPenRef.current) focusLaneRef.current = 0
+      }
+      if (saved) flyTo(saved, true, done)
+      else fitOverview(true, done)
     }
   }, [
     dimensions.w,
@@ -805,6 +870,7 @@ export function World() {
     }
     const viewport = viewportRef.current
     if (!viewport) return
+    if (!focusPenRef.current) focusLaneRef.current = 0
     cancelFly()
     cancelZoom()
     setHoveredAnimalId(null)
@@ -835,7 +901,7 @@ export function World() {
       const { w, h } = sizeRef.current
       camera.x = drag.cameraX - dx / camera.zoom
       camera.y = drag.cameraY - dy / camera.zoom
-      clampCamera(camera, w, h)
+      clampCamera(camera, w, h, focusLaneRef.current)
       applyCamera()
       markCameraMoving()
       setHoveredAnimalId(null)
