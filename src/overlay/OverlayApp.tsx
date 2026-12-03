@@ -5,7 +5,6 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { useReducedMotion } from 'framer-motion'
 import type { ReminderView } from '@shared/protocol'
 import { CowArt, HorseArt } from '../world/AnimalArt'
 import { temperLevelOf } from '../lib/temper'
@@ -53,10 +52,6 @@ function beastWidth(width: number, height: number): number {
  * reminder snapshots and reports dismissals back to the main window.
  */
 export function OverlayApp() {
-  const reduced = useReducedMotion() ?? false
-  const reducedRef = useRef(reduced)
-  reducedRef.current = reduced
-
   const [reminders, setReminders] = useState<ReminderView[]>([])
   const [viewport, setViewport] = useState(() => ({
     w: window.innerWidth,
@@ -281,10 +276,8 @@ export function OverlayApp() {
           targetY: landing.y,
           speed: 9 + Math.random() * 7,
           facing: 1,
-          pauseUntil: reducedRef.current
-            ? Infinity
-            : performance.now() + 500 + Math.random() * 1200,
-          mode: reducedRef.current ? 'graze' : 'walk',
+          pauseUntil: performance.now() + 500 + Math.random() * 1200,
+          mode: 'walk',
         })
         liveRef.current.add(view.key)
         next.push({
@@ -295,7 +288,7 @@ export function OverlayApp() {
           fromY,
           duration,
           bubbleLift: row * 34,
-          phase: reducedRef.current ? 'roaming' : 'charging',
+          phase: 'charging',
         })
       })
       setActive((previous) => [...previous, ...next])
@@ -353,98 +346,96 @@ export function OverlayApp() {
     const step = (time: number) => {
       const dt = Math.min(0.05, Math.max(0, (time - last) / 1000))
       last = time
-      if (!reducedRef.current) {
-        const { w, h } = viewportRef.current
-        const cx = w / 2
-        const cy = h / 2
-        const radius = areaRadius(w, h)
-        const limit = Math.max(24, radius - sizeRef.current * 0.36)
-        const roaming = activeRef.current.filter(
-          (item) => item.phase === 'roaming',
-        )
+      const { w, h } = viewportRef.current
+      const cx = w / 2
+      const cy = h / 2
+      const radius = areaRadius(w, h)
+      const limit = Math.max(24, radius - sizeRef.current * 0.36)
+      const roaming = activeRef.current.filter(
+        (item) => item.phase === 'roaming',
+      )
 
-        for (const item of roaming) {
-          const roamer = roamersRef.current.get(item.key)
-          if (!roamer) continue
-          if (time < roamer.pauseUntil) {
-            if (roamer.mode !== 'graze') {
-              roamer.mode = 'graze'
-              modeOf(item.key, 'graze')
-            }
-            continue
-          }
-          if (roamer.mode === 'graze') {
-            roamer.mode = 'walk'
-            modeOf(item.key, 'walk')
-            pickRoamTarget(roamer, cx, cy, limit)
-          }
-
-          const dx = roamer.targetX - roamer.x
-          const dy = roamer.targetY - roamer.y
-          const distance = Math.hypot(dx, dy)
-          if (distance < 3) {
+      for (const item of roaming) {
+        const roamer = roamersRef.current.get(item.key)
+        if (!roamer) continue
+        if (time < roamer.pauseUntil) {
+          if (roamer.mode !== 'graze') {
             roamer.mode = 'graze'
             modeOf(item.key, 'graze')
-            roamer.pauseUntil = time + 900 + Math.random() * 2100
+          }
+          continue
+        }
+        if (roamer.mode === 'graze') {
+          roamer.mode = 'walk'
+          modeOf(item.key, 'walk')
+          pickRoamTarget(roamer, cx, cy, limit)
+        }
+
+        const dx = roamer.targetX - roamer.x
+        const dy = roamer.targetY - roamer.y
+        const distance = Math.hypot(dx, dy)
+        if (distance < 3) {
+          roamer.mode = 'graze'
+          modeOf(item.key, 'graze')
+          roamer.pauseUntil = time + 900 + Math.random() * 2100
+          continue
+        }
+        const stepLength = Math.min(distance, roamer.speed * dt)
+        roamer.x += (dx / distance) * stepLength
+        roamer.y += (dy / distance) * stepLength
+        if (Math.abs(dx) > 0.5) {
+          const facing: 1 | -1 = dx >= 0 ? 1 : -1
+          if (facing !== roamer.facing) {
+            roamer.facing = facing
+            faceBeast(item.key, facing)
+          }
+        }
+      }
+
+      // Gentle separation keeps animals from standing inside each other.
+      const roamers = roaming
+        .map((item) => ({
+          key: item.key,
+          roamer: roamersRef.current.get(item.key),
+        }))
+        .filter(
+          (entry): entry is { key: string; roamer: Roamer } =>
+            entry.roamer !== undefined,
+        )
+      const minDistance = sizeRef.current * 0.95
+      for (let i = 0; i < roamers.length; i += 1) {
+        for (let j = i + 1; j < roamers.length; j += 1) {
+          const a = roamers[i].roamer
+          const b = roamers[j].roamer
+          const dx = b.x - a.x
+          const dy = b.y - a.y
+          const distance = Math.hypot(dx, dy)
+          if (distance === 0) {
+            a.x -= 1
+            b.x += 1
             continue
           }
-          const stepLength = Math.min(distance, roamer.speed * dt)
-          roamer.x += (dx / distance) * stepLength
-          roamer.y += (dy / distance) * stepLength
-          if (Math.abs(dx) > 0.5) {
-            const facing: 1 | -1 = dx >= 0 ? 1 : -1
-            if (facing !== roamer.facing) {
-              roamer.facing = facing
-              faceBeast(item.key, facing)
-            }
-          }
+          if (distance >= minDistance) continue
+          const push = (minDistance - distance) / 2
+          const nx = dx / distance
+          const ny = dy / distance
+          a.x -= nx * push
+          a.y -= ny * push
+          b.x += nx * push
+          b.y += ny * push
         }
+      }
 
-        // Gentle separation keeps animals from standing inside each other.
-        const roamers = roaming
-          .map((item) => ({
-            key: item.key,
-            roamer: roamersRef.current.get(item.key),
-          }))
-          .filter(
-            (entry): entry is { key: string; roamer: Roamer } =>
-              entry.roamer !== undefined,
-          )
-        const minDistance = sizeRef.current * 0.95
-        for (let i = 0; i < roamers.length; i += 1) {
-          for (let j = i + 1; j < roamers.length; j += 1) {
-            const a = roamers[i].roamer
-            const b = roamers[j].roamer
-            const dx = b.x - a.x
-            const dy = b.y - a.y
-            const distance = Math.hypot(dx, dy)
-            if (distance === 0) {
-              a.x -= 1
-              b.x += 1
-              continue
-            }
-            if (distance >= minDistance) continue
-            const push = (minDistance - distance) / 2
-            const nx = dx / distance
-            const ny = dy / distance
-            a.x -= nx * push
-            a.y -= ny * push
-            b.x += nx * push
-            b.y += ny * push
-          }
+      for (const entry of roamers) {
+        const roamer = entry.roamer
+        const ox = roamer.x - cx
+        const oy = roamer.y - cy
+        const distance = Math.hypot(ox, oy)
+        if (distance > limit) {
+          roamer.x = cx + (ox / distance) * limit
+          roamer.y = cy + (oy / distance) * limit
         }
-
-        for (const entry of roamers) {
-          const roamer = entry.roamer
-          const ox = roamer.x - cx
-          const oy = roamer.y - cy
-          const distance = Math.hypot(ox, oy)
-          if (distance > limit) {
-            roamer.x = cx + (ox / distance) * limit
-            roamer.y = cy + (oy / distance) * limit
-          }
-          moveBeast(entry.key, roamer.x, roamer.y)
-        }
+        moveBeast(entry.key, roamer.x, roamer.y)
       }
       frame = requestAnimationFrame(step)
     }
@@ -452,34 +443,6 @@ export function OverlayApp() {
     frame = requestAnimationFrame(step)
     return () => cancelAnimationFrame(frame)
   }, [])
-
-  // Turning reduced motion on mid-charge freezes the animal where it was
-  // headed instead of leaving it stuck in a cancelled CSS animation.
-  useEffect(() => {
-    const now = performance.now()
-    if (!reduced) {
-      for (const roamer of roamersRef.current.values()) {
-        if (roamer.pauseUntil === Infinity) {
-          roamer.pauseUntil = now + 800 + Math.random() * 1200
-        }
-      }
-      return
-    }
-    setActive((previous) => {
-      let changed = false
-      const next = previous.map((item) => {
-        if (item.phase !== 'charging') return item
-        changed = true
-        return { ...item, phase: 'roaming' as const }
-      })
-      return changed ? next : previous
-    })
-    for (const [key, roamer] of roamersRef.current) {
-      roamer.mode = 'graze'
-      roamer.pauseUntil = Infinity
-      modeOf(key, 'graze')
-    }
-  }, [reduced])
 
   // Keep static animals inside the invisible area after a resize.
   useEffect(() => {
