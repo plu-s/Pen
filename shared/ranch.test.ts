@@ -25,6 +25,7 @@ function documentWithPen(): RanchDocument {
           notes: '备注',
           scale: 1.2,
           temper: 0.2,
+          reminderAt: null,
           seed: 7,
           createdAt: 1,
           updatedAt: 2,
@@ -79,6 +80,36 @@ describe('ranch document', () => {
     expect(result.document.settings.wheelHintDismissed).toBe(false)
     // A pre-guide document that already has a pen belongs to an old user.
     expect(result.document.settings.onboardingDone).toBe(true)
+  })
+
+  it('keeps valid reminder timestamps and drops invalid ones', () => {
+    const document = documentWithPen()
+    const animal = document.pens[0].animals[0]
+    animal.reminderAt = 1_800_000_000_123
+
+    const roundTrip = normalizeDocument(JSON.parse(JSON.stringify(document)))
+    expect(roundTrip.document.pens[0].animals[0].reminderAt).toBe(
+      1_800_000_000_123,
+    )
+
+    const raw = {
+      ...document,
+      pens: [
+        {
+          ...document.pens[0],
+          animals: [
+            { ...animal, reminderAt: 'tomorrow' },
+            { ...animal, id: 'animal-2', reminderAt: -1 },
+            { ...animal, id: 'animal-3', reminderAt: NaN },
+            { ...animal, id: 'animal-4', reminderAt: undefined },
+          ],
+        },
+      ],
+    }
+    const result = normalizeDocument(raw)
+    expect(
+      result.document.pens[0].animals.map((item) => item.reminderAt),
+    ).toEqual([null, null, null, null])
   })
 
   it('keeps the guide available for a legacy empty pasture', () => {

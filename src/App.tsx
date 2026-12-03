@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { MotionConfig } from 'framer-motion'
 import { World } from './world/World'
+import { ReminderController } from './ui/ReminderController'
 import { initPersistence } from './state/persistence'
 
 export default function App() {
@@ -18,6 +19,9 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <World />
       </MotionConfig>
+      {/* Keeps the reminder clock and publishes snapshots to the
+          transparent screen overlay. */}
+      <ReminderController />
     </div>
   )
 }

@@ -14,6 +14,14 @@ import {
   useFieldStore,
 } from '../state/store'
 import { formatWhen } from '../lib/time'
+import {
+  formatReminderAt,
+  inOneHour,
+  nextAt,
+  parseDateTimeLocalValue,
+  toDateTimeLocalValue,
+  tomorrowAt,
+} from '../lib/reminder'
 import { toggleTaskAt } from '../lib/markdown'
 import { clamp } from '../lib/random'
 import { playCue } from '../audio/sound'
@@ -25,6 +33,32 @@ type NotesFocus = 'textarea' | 'view'
 
 const JOURNAL_MIN_WIDTH = 480
 const JOURNAL_MIN_HEIGHT = 340
+
+function BellIcon() {
+  return (
+    <svg
+      className="reminder-bell"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M8 2.2C5.9 2.2 4.4 3.8 4.4 5.9V8.4L3.2 10.5C2.9 11 3.2 11.7 3.9 11.7H12.1C12.8 11.7 13.1 11 12.8 10.5L11.6 8.4V5.9C11.6 3.8 10.1 2.2 8 2.2Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6.4 12.6C6.7 13.3 7.3 13.7 8 13.7C8.7 13.7 9.3 13.3 9.6 12.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
 
 /**
  * `field-sizing: content` (the no-JS way to make the notes grow with their
@@ -54,6 +88,8 @@ export function AnimalJournal() {
   const journalAnimalId = useFieldStore((state) => state.journalAnimalId)
   const openJournal = useFieldStore((state) => state.openJournal)
   const updateAnimal = useFieldStore((state) => state.updateAnimal)
+  const setAnimalReminder = useFieldStore((state) => state.setAnimalReminder)
+  const draftAnimalId = useFieldStore((state) => state.draftAnimalId)
   const requestDeleteAnimal = useFieldStore(
     (state) => state.requestDeleteAnimal,
   )
@@ -78,6 +114,11 @@ export function AnimalJournal() {
     h: window.innerHeight,
   }))
   const soundedAnimalRef = useRef<string | null>(null)
+  const [reminderOpen, setReminderOpen] = useState(false)
+  const [reminderDraft, setReminderDraft] = useState('')
+  const [reminderError, setReminderError] = useState<string | null>(null)
+  const reminderInputRef = useRef<HTMLInputElement>(null)
+  const reminderButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     const onResize = () =>
@@ -85,6 +126,16 @@ export function AnimalJournal() {
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
+
+  // The reminder strip is per-entry; switching entries closes it.
+  useEffect(() => {
+    setReminderOpen(false)
+    setReminderError(null)
+  }, [found?.animal.id])
+
+  useEffect(() => {
+    if (reminderOpen) reminderInputRef.current?.focus()
+  }, [reminderOpen])
 
   // Paper for the journal itself: opening, closing, and switching entries.
   useEffect(() => {
@@ -182,6 +233,71 @@ export function AnimalJournal() {
       updateAnimal(found.pen.id, found.animal.id, { notes: next })
       playCue('tick')
     }
+  }
+
+  const reminderAt = found?.animal.reminderAt ?? null
+  // Reminders belong to a named entry; a draft can vanish when the journal
+  // closes, so setting one on it would be misleading.
+  const reminderDisabled = Boolean(found && draftAnimalId === found.animal.id)
+  const reminderDue = reminderAt !== null && reminderAt <= Date.now()
+  const reminderLabel =
+    reminderAt === null
+      ? '提醒'
+      : reminderDue
+        ? '提醒到啦'
+        : formatReminderAt(reminderAt)
+
+  const closeReminderRow = (sound = true) => {
+    setReminderOpen(false)
+    setReminderError(null)
+    if (sound) playCue('paper-close')
+    reminderButtonRef.current?.focus()
+  }
+
+  const toggleReminder = () => {
+    if (!found || reminderDisabled) return
+    if (reminderOpen) {
+      closeReminderRow()
+      return
+    }
+    const base =
+      reminderAt !== null && reminderAt > Date.now()
+        ? reminderAt
+        : inOneHour()
+    setReminderDraft(toDateTimeLocalValue(base))
+    setReminderError(null)
+    setReminderOpen(true)
+    playCue('paper-open')
+  }
+
+  const setReminderPreset = (at: number) => {
+    setReminderDraft(toDateTimeLocalValue(at))
+    setReminderError(null)
+  }
+
+  const applyReminder = () => {
+    if (!found || reminderDisabled) return
+    const at = parseDateTimeLocalValue(reminderDraft)
+    if (at === null) {
+      setReminderError('请选择一个有效的时间')
+      return
+    }
+    if (at <= Date.now()) {
+      setReminderError('提醒时间需要晚于现在')
+      return
+    }
+    setAnimalReminder(found.pen.id, found.animal.id, at)
+    setReminderError(null)
+    setReminderOpen(false)
+    playCue('tick')
+    reminderButtonRef.current?.focus()
+  }
+
+  const clearReminder = () => {
+    if (!found) return
+    setAnimalReminder(found.pen.id, found.animal.id, null)
+    closeReminderRow(false)
+    playCue('wood')
   }
 
   const applyJournalSize = (size: JournalSize): JournalSize => {
@@ -325,6 +441,36 @@ export function AnimalJournal() {
                 }}
               />
               <button
+                ref={reminderButtonRef}
+                type="button"
+                className={`journal-reminder${
+                  reminderAt !== null ? ' is-set' : ''
+                }`}
+                title={
+                  reminderDisabled
+                    ? '先给这头牛马起个名字，再设提醒'
+                    : reminderAt !== null
+                      ? `提醒：${formatReminderAt(reminderAt)}`
+                      : '设个提醒'
+                }
+                aria-expanded={reminderOpen}
+                aria-controls={
+                  reminderOpen ? 'journal-reminder-row' : undefined
+                }
+                aria-label={
+                  reminderDisabled
+                    ? '先给这头牛马起个名字，再设提醒'
+                    : reminderAt !== null
+                      ? `提醒：${formatReminderAt(reminderAt)}`
+                      : '设个提醒'
+                }
+                disabled={reminderDisabled}
+                onClick={toggleReminder}
+              >
+                <BellIcon />
+                <span className="journal-reminder-text">{reminderLabel}</span>
+              </button>
+              <button
                 className="ink-danger journal-delete"
                 onClick={() =>
                   requestDeleteAnimal(found.pen.id, found.animal.id)
@@ -340,6 +486,103 @@ export function AnimalJournal() {
                 ×
               </button>
             </div>
+
+            {reminderOpen && found && (
+              <div
+                id="journal-reminder-row"
+                className="journal-reminder-row"
+                role="group"
+                aria-label="设置提醒"
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    closeReminderRow()
+                  }
+                }}
+              >
+                <span className="journal-reminder-head">
+                  <BellIcon />
+                  {reminderAt !== null
+                    ? `已设：${formatReminderAt(reminderAt)}`
+                    : '到点后，牛马会从屏幕左边冲出来'}
+                </span>
+                <div className="journal-reminder-quick">
+                  <button
+                    type="button"
+                    className="reminder-preset"
+                    onClick={() => setReminderPreset(inOneHour())}
+                  >
+                    +1 小时
+                  </button>
+                  <button
+                    type="button"
+                    className="reminder-preset"
+                    onClick={() => setReminderPreset(nextAt(20, 0))}
+                  >
+                    晚上 20:00
+                  </button>
+                  <button
+                    type="button"
+                    className="reminder-preset"
+                    onClick={() => setReminderPreset(tomorrowAt(9, 0))}
+                  >
+                    明早 09:00
+                  </button>
+                </div>
+                <input
+                  ref={reminderInputRef}
+                  className="journal-reminder-input"
+                  type="datetime-local"
+                  value={reminderDraft}
+                  min={toDateTimeLocalValue(Date.now())}
+                  step={60}
+                  aria-label="提醒时间"
+                  onChange={(event) => {
+                    setReminderDraft(event.target.value)
+                    setReminderError(null)
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter' &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault()
+                      applyReminder()
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="paper-btn journal-reminder-set"
+                  onClick={applyReminder}
+                >
+                  设好
+                </button>
+                {reminderAt !== null && (
+                  <button
+                    type="button"
+                    className="ink-danger"
+                    onClick={clearReminder}
+                  >
+                    清除提醒
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="journal-reminder-close"
+                  aria-label="收起提醒设置"
+                  onClick={() => closeReminderRow()}
+                >
+                  ×
+                </button>
+                {reminderError && (
+                  <p className="journal-reminder-error" role="alert">
+                    {reminderError}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="journal-body">
               {notesMode === 'edit' ? (

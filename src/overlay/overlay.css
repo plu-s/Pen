@@ -1,0 +1,17 @@
+/* The overlay window itself is transparent; nothing may paint a background. */
+html,
+body,
+#root {
+  background: transparent !important;
+}
+
+html,
+body {
+  overflow: hidden;
+}
+
+/* The stage must not intercept the desktop; the animals and bubbles opt in
+   to pointer events in styles.css. */
+#root {
+  pointer-events: none;
+}

@@ -4,11 +4,17 @@ import {
   ipcMain,
   Menu,
   protocol,
+  screen,
 } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
-import { IPC_CHANNELS, type BootstrapPayload } from '@shared/protocol'
+import {
+  IPC_CHANNELS,
+  type BootstrapPayload,
+  type ReminderDismissal,
+  type ReminderView,
+} from '@shared/protocol'
 import type { RanchDocument } from '@shared/ranch'
 import { RanchRepository } from './ranchRepository'
 
@@ -61,8 +67,13 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null
+let overlayWindow: BrowserWindow | null = null
 let repository: RanchRepository
 let bootstrap: BootstrapPayload
+let overlayReady = false
+let currentReminders: ReminderView[] = []
+let overlayHideTimer: NodeJS.Timeout | null = null
+let overlayCursorTimer: NodeJS.Timeout | null = null
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -139,6 +150,208 @@ function isTrustedUrl(url: string): boolean {
   return url.startsWith('app://pen/')
 }
 
+function sanitizeReminderList(value: unknown): ReminderView[] {
+  if (!Array.isArray(value)) return []
+  const list: ReminderView[] = []
+  const seen = new Set<string>()
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    if (
+      typeof item.key !== 'string' ||
+      typeof item.penId !== 'string' ||
+      typeof item.animalId !== 'string' ||
+      typeof item.at !== 'number' ||
+      !Number.isFinite(item.at) ||
+      typeof item.title !== 'string' ||
+      (item.kind !== 'cow' && item.kind !== 'horse') ||
+      typeof item.seed !== 'number' ||
+      !Number.isFinite(item.seed) ||
+      typeof item.temper !== 'number' ||
+      !Number.isFinite(item.temper)
+    ) {
+      continue
+    }
+    if (seen.has(item.key)) continue
+    seen.add(item.key)
+    list.push({
+      key: item.key,
+      penId: item.penId,
+      animalId: item.animalId,
+      at: Math.round(item.at),
+      title: item.title.slice(0, 200),
+      kind: item.kind,
+      seed: item.seed,
+      temper: Math.max(0, Math.min(1, item.temper)),
+    })
+    if (list.length >= 100) break
+  }
+  return list
+}
+
+function sanitizeDismissal(value: unknown): ReminderDismissal | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  if (
+    typeof item.penId !== 'string' ||
+    typeof item.animalId !== 'string' ||
+    typeof item.at !== 'number' ||
+    !Number.isFinite(item.at)
+  ) {
+    return null
+  }
+  return {
+    penId: item.penId,
+    animalId: item.animalId,
+    at: Math.round(item.at),
+  }
+}
+
+/**
+ * A transparent, always-on-top stage. It is deliberately not focusable and
+ * is shown with showInactive(), so reminders never bring the pasture window
+ * forward or steal the keyboard from whatever the user is doing.
+ */
+function createOverlayWindow(): void {
+  if (overlayWindow && !overlayWindow.isDestroyed()) return
+
+  overlayWindow = new BrowserWindow({
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    title: 'Pen Reminder',
+    webPreferences: {
+      preload: join(__dirname, '../preload/overlay.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      backgroundThrottling: false,
+    },
+  })
+
+  overlayWindow.setAlwaysOnTop(true, 'floating')
+  overlayWindow.setIgnoreMouseEvents(true)
+  overlayWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  overlayWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isTrustedUrl(url)) event.preventDefault()
+  })
+  overlayWindow.webContents.on('did-start-loading', () => {
+    overlayReady = false
+  })
+  overlayWindow.webContents.on('did-finish-load', () => {
+    overlayReady = true
+    sendOverlayState()
+  })
+  overlayWindow.on('closed', () => {
+    stopOverlayCursorPoll()
+    overlayWindow = null
+    overlayReady = false
+  })
+  overlayWindow.on('show', startOverlayCursorPoll)
+  overlayWindow.on('hide', stopOverlayCursorPoll)
+
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  if (devUrl) {
+    void overlayWindow.loadURL(`${devUrl}/overlay.html`)
+  } else {
+    void overlayWindow.loadURL('app://pen/overlay.html')
+  }
+}
+
+function sendOverlayState(): void {
+  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
+  overlayWindow.webContents.send(
+    IPC_CHANNELS.overlayState,
+    currentReminders,
+  )
+}
+
+/**
+ * Forwarded mousemove is unreliable for a non-focusable transparent window,
+ * so the main process samples the global cursor and the overlay decides
+ * whether the pointer is over an animal. 40ms is fine for a slow target.
+ */
+function startOverlayCursorPoll(): void {
+  if (overlayCursorTimer) return
+  overlayCursorTimer = setInterval(() => {
+    const win = overlayWindow
+    if (!win || win.isDestroyed() || !win.isVisible() || !overlayReady) return
+    const point = screen.getCursorScreenPoint()
+    const bounds = win.getBounds()
+    win.webContents.send(IPC_CHANNELS.overlayCursor, {
+      x: Math.round(point.x - bounds.x),
+      y: Math.round(point.y - bounds.y),
+    })
+  }, 40)
+}
+
+function stopOverlayCursorPoll(): void {
+  if (!overlayCursorTimer) return
+  clearInterval(overlayCursorTimer)
+  overlayCursorTimer = null
+}
+
+function positionOverlayWindow(win: BrowserWindow): void {
+  // Follow the monitor the user is actually on, not necessarily the one
+  // the pasture window was last using.
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const { x, y, width, height } = display.workArea
+  win.setBounds({
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  })
+}
+
+function showOverlayWindow(): void {
+  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
+  const win = overlayWindow
+  if (!win) return
+  if (win.isVisible()) return
+  positionOverlayWindow(win)
+  win.setAlwaysOnTop(true, 'floating')
+  win.setIgnoreMouseEvents(true)
+  win.showInactive()
+}
+
+function applyReminderState(list: ReminderView[]): void {
+  currentReminders = list
+  if (overlayHideTimer) {
+    clearTimeout(overlayHideTimer)
+    overlayHideTimer = null
+  }
+
+  if (list.length === 0) {
+    sendOverlayState()
+    // Give the overlay a moment to fade the last animal before hiding.
+    overlayHideTimer = setTimeout(() => {
+      overlayHideTimer = null
+      if (currentReminders.length > 0) return
+      const win = overlayWindow
+      if (!win || win.isDestroyed()) return
+      win.setIgnoreMouseEvents(true)
+      win.hide()
+    }, 320)
+    return
+  }
+
+  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
+  showOverlayWindow()
+  sendOverlayState()
+}
+
 function registerIpc(): void {
   ipcMain.on(IPC_CHANNELS.bootstrap, (event) => {
     event.returnValue = bootstrap
@@ -169,6 +382,25 @@ function registerIpc(): void {
       }
     },
   )
+
+  ipcMain.on(IPC_CHANNELS.reminderState, (event, value: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return
+    applyReminderState(sanitizeReminderList(value))
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayDismiss, (event, value: unknown) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    const dismissal = sanitizeDismissal(value)
+    if (!dismissal) return
+    mainWindow?.webContents.send(IPC_CHANNELS.reminderDismissed, dismissal)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayInteractive, (event, value: unknown) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    const win = overlayWindow
+    if (!win || win.isDestroyed()) return
+    win.setIgnoreMouseEvents(value !== true)
+  })
 }
 
 /** Height of the native caption buttons overlaid on the pasture. */
@@ -200,6 +432,11 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // The renderer owns the reminder clock; keep it accurate while the
+      // window is minimised or hidden.
+      backgroundThrottling: false,
+      // A reminder can fire before the user has clicked anything.
+      autoplayPolicy: 'no-user-gesture-required',
     },
   })
 
@@ -213,6 +450,16 @@ function createWindow(): void {
   })
 
   mainWindow.on('closed', () => {
+    if (overlayHideTimer) {
+      clearTimeout(overlayHideTimer)
+      overlayHideTimer = null
+    }
+    stopOverlayCursorPoll()
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.destroy()
+    }
+    overlayWindow = null
+    overlayReady = false
     mainWindow = null
   })
 
@@ -243,6 +490,7 @@ async function start(): Promise<void> {
   }
 
   createWindow()
+  createOverlayWindow()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

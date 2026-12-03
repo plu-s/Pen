@@ -23,12 +23,17 @@ export default defineConfig({
     resolve: { alias },
     build: {
       rollupOptions: {
-        input: fileURLToPath(
-          new URL('./electron/preload/index.ts', import.meta.url),
-        ),
+        input: {
+          index: fileURLToPath(
+            new URL('./electron/preload/index.ts', import.meta.url),
+          ),
+          overlay: fileURLToPath(
+            new URL('./electron/preload/overlay.ts', import.meta.url),
+          ),
+        },
         output: {
           format: 'cjs',
-          entryFileNames: 'index.cjs',
+          entryFileNames: '[name].cjs',
         },
       },
     },
@@ -43,7 +48,10 @@ export default defineConfig({
       emptyOutDir: true,
       minify: true,
       rollupOptions: {
-        input: fileURLToPath(new URL('./index.html', import.meta.url)),
+        input: {
+          index: fileURLToPath(new URL('./index.html', import.meta.url)),
+          overlay: fileURLToPath(new URL('./overlay.html', import.meta.url)),
+        },
       },
     },
   },

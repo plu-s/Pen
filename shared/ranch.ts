@@ -14,6 +14,8 @@ export interface Animal {
   scale: number
   /** Persisted temper, 0 (calm) to 1 (furious). Changed only by long-press. */
   temper: number
+  /** Epoch milliseconds of the animal's reminder, or null when none is set. */
+  reminderAt: number | null
   seed: number
   createdAt: number
   updatedAt: number
@@ -75,6 +77,17 @@ function fallbackSeed(index: number): number {
   return (index * 2654435761) >>> 0
 }
 
+/**
+ * A reminder is a plain epoch-ms timestamp. Anything non-numeric, non-finite
+ * or outside a sane calendar range is treated as "no reminder" rather than
+ * failing the whole animal.
+ */
+function normalizeReminderAt(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  if (value <= 0 || value > 253_402_300_799_000) return null
+  return Math.round(value)
+}
+
 function normalizeAnimal(raw: unknown, index: number): Animal | null {
   if (!raw || typeof raw !== 'object') return null
   const source = raw as Record<string, unknown>
@@ -99,6 +112,7 @@ function normalizeAnimal(raw: unknown, index: number): Animal | null {
     // A full animal is content, but its temper is kept so it comes back if
     // the animal is made hungry again.
     temper: clamp(numeric(source.temper, 0), 0, 1),
+    reminderAt: normalizeReminderAt(source.reminderAt),
     seed: numeric(source.seed, fallbackSeed(index + 1)),
     createdAt,
     updatedAt: numeric(source.updatedAt, createdAt),

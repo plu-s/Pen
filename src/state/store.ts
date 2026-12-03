@@ -61,6 +61,11 @@ export interface FieldStore {
     animalId: string,
     patch: { title?: string; notes?: string },
   ) => void
+  setAnimalReminder: (
+    penId: string,
+    animalId: string,
+    reminderAt: number | null,
+  ) => void
   setAnimalScale: (penId: string, animalId: string, scale: number) => void
   setAnimalTemper: (penId: string, animalId: string, temper: number) => void
   focusPen: (id: string | null) => void
@@ -272,6 +277,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           // A new task starts at the smallest body/progress tier.
           scale: ANIMAL_SCALE_MIN,
           temper: 0,
+          reminderAt: null,
           seed: randomSeed(),
           createdAt: now,
           updatedAt: now,
@@ -362,6 +368,34 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                     updatedAt: Date.now(),
                   }
                 : animal,
+            ),
+          })),
+        })
+      },
+
+      setAnimalReminder: (penId, animalId, reminderAt) => {
+        const pens = get().pens
+        const pen = pens.find((item) => item.id === penId)
+        const animal = pen?.animals.find((item) => item.id === animalId)
+        if (!animal) return
+        const next =
+          reminderAt !== null &&
+          Number.isFinite(reminderAt) &&
+          reminderAt > 0
+            ? Math.round(reminderAt)
+            : null
+        if (animal.reminderAt === next) return
+        set({
+          pens: updatePen(pens, penId, (current) => ({
+            ...current,
+            animals: current.animals.map((item) =>
+              item.id === animalId
+                ? {
+                    ...item,
+                    reminderAt: next,
+                    updatedAt: Date.now(),
+                  }
+                : item,
             ),
           })),
         })

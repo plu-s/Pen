@@ -2095,6 +2095,148 @@ textarea {
   font-size: 12px;
 }
 
+/* ---------- Journal reminder ---------- */
+
+.journal-reminder {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  padding: 4px 9px;
+  border: 1px solid rgba(120, 96, 58, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 250, 238, 0.5);
+  color: #6a5639;
+  font-size: 12px;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  transition: background 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.journal-reminder:hover:not(:disabled) {
+  border-color: rgba(120, 96, 58, 0.5);
+  background: rgba(255, 252, 242, 0.85);
+  color: #4a3822;
+}
+
+.journal-reminder.is-set {
+  border-color: rgba(160, 116, 50, 0.5);
+  background: rgba(240, 218, 166, 0.62);
+  color: #6a4b1f;
+}
+
+.journal-reminder:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.reminder-bell {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.journal-reminder-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journal-reminder-row {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px dashed rgba(120, 96, 58, 0.34);
+  border-radius: 4px;
+  background: rgba(255, 250, 238, 0.46);
+  color: #59462b;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.journal-reminder-head {
+  flex: 1 1 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(89, 70, 43, 0.82);
+}
+
+.journal-reminder-quick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.reminder-preset {
+  padding: 3px 8px;
+  border: 1px solid rgba(120, 96, 58, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 253, 246, 0.62);
+  color: #675236;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.reminder-preset:hover {
+  border-color: rgba(120, 96, 58, 0.55);
+  background: rgba(255, 253, 246, 0.95);
+}
+
+.journal-reminder-input {
+  min-width: 172px;
+  padding: 4px 7px;
+  border: 1px solid rgba(120, 96, 58, 0.36);
+  border-radius: 3px;
+  background: rgba(255, 253, 246, 0.7);
+  color: #4a3822;
+  font: inherit;
+  font-size: 12px;
+  color-scheme: light;
+  outline: none;
+}
+
+.journal-reminder-input:focus {
+  border-color: rgba(150, 108, 45, 0.7);
+  box-shadow: 0 0 0 2px rgba(176, 139, 69, 0.14);
+}
+
+.journal-reminder-set {
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.journal-reminder-close {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #7d6a4d;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.journal-reminder-close:hover {
+  background: rgba(120, 96, 58, 0.1);
+  color: #46351f;
+}
+
+.journal-reminder-error {
+  flex: 1 1 100%;
+  margin: 0;
+  color: #a1392a;
+  font-size: 11.5px;
+}
+
 /* The content column: only this scrolls; the notes fill it entirely. */
 .journal-body {
   flex: 1 1 auto;
@@ -2829,6 +2971,235 @@ textarea {
   background-clip: padding-box;
 }
 
+/* ---------- Reminder herd ---------- */
+
+/* During a reminder, the pasture's own floating names are hidden so they
+   cannot duplicate the reminder labels sitting in front of them. */
+html.reminders-active .hover-tag {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* The pasture animal itself steps out of the pen while its reminder is up;
+   the reminder layer is the only copy on screen. */
+.animal[data-animal-id] {
+  transition: opacity 220ms ease, visibility 0s linear 0s;
+}
+
+.animal.is-reminding {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 220ms ease, visibility 0s linear 220ms;
+}
+
+.animal.is-reminding .animal-art {
+  pointer-events: none !important;
+}
+
+.reminder-herd {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.reminder-beast {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--beast-size, 96px);
+  height: calc(var(--beast-size, 96px) * 0.73333);
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.reminder-beast:hover,
+.reminder-beast:focus-within {
+  z-index: 3;
+}
+
+.reminder-charger {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.reminder-charger.is-charging {
+  will-change: transform;
+  animation: reminder-charge-in var(--charge-duration, 2.4s)
+    cubic-bezier(0.12, 0.72, 0.16, 1) both;
+}
+
+@keyframes reminder-charge-in {
+  from {
+    transform: translate3d(var(--from-x, -100vw), var(--from-y, 0), 0)
+      scale(1.04);
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.reminder-facing {
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 100%;
+}
+
+.reminder-art {
+  width: 100%;
+  height: 100%;
+  outline: none;
+  pointer-events: none;
+}
+
+.reminder-art .animal-art {
+  width: 100%;
+  height: 100%;
+  pointer-events: visiblePainted;
+  cursor: pointer;
+}
+
+.reminder-art:focus-visible {
+  outline: 2px dashed rgba(246, 240, 218, 0.9);
+  outline-offset: 6px;
+  border-radius: 14px;
+}
+
+.reminder-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px + var(--bubble-lift, 0px));
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: max-content;
+  max-width: min(240px, 70vw);
+  padding: 7px 11px 8px;
+  border: 1px solid #cbb58a;
+  border-radius: 4px;
+  background: linear-gradient(174deg, #fbf3df, #eddfc1);
+  color: #4a3720;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  box-shadow: 0 12px 26px rgba(32, 26, 12, 0.25),
+    0 2px 5px rgba(32, 26, 12, 0.14);
+  transform: translateX(-50%) rotate(-1.1deg);
+  transform-origin: 50% 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: reminder-bubble-in 220ms ease-out both;
+}
+
+.reminder-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  background: #eddfc1;
+  border-right: 1px solid #cbb58a;
+  border-bottom: 1px solid #cbb58a;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+/* A raised label is tied to its animal by a thin thread instead of a tail
+   that would float in mid-air. */
+.reminder-bubble.has-lift::after {
+  display: none;
+}
+
+.reminder-bubble.has-lift::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1.5px;
+  height: var(--bubble-lift, 0px);
+  border-radius: 1px;
+  background: linear-gradient(
+    rgba(126, 99, 60, 0.82),
+    rgba(126, 99, 60, 0.32)
+  );
+}
+
+/* With several reminders the bubbles collapse to one-line tags. */
+.reminder-herd.is-multiple .reminder-bubble {
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.reminder-herd.is-multiple .reminder-bubble-kicker,
+.reminder-herd.is-multiple .reminder-bubble-hint {
+  display: none;
+}
+
+.reminder-herd.is-multiple .reminder-bubble strong {
+  max-width: 160px;
+  font-size: 14px;
+}
+
+.reminder-herd.is-multiple .reminder-bubble::after {
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+}
+
+.reminder-bubble-kicker {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #8b6c3e;
+}
+
+.reminder-bubble strong {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hand);
+  font-size: 17px;
+  line-height: 1.2;
+  color: #3d2d19;
+}
+
+.reminder-bubble-hint {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: rgba(74, 55, 32, 0.55);
+}
+
+@keyframes reminder-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(4px) rotate(-1.1deg) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) rotate(-1.1deg) scale(1);
+  }
+}
+
+.reminder-beast.is-leaving .reminder-charger {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale(0.84);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.reminder-beast.is-leaving .reminder-bubble {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 900px) {
@@ -2843,6 +3214,18 @@ textarea {
 
   .journal-bar {
     gap: 7px;
+  }
+
+  .journal-reminder {
+    padding: 4px 7px;
+  }
+
+  .journal-reminder-text {
+    display: none;
+  }
+
+  .journal-reminder-input {
+    min-width: 150px;
   }
 
   .pen-sidebar {
@@ -2893,6 +3276,18 @@ textarea {
   }
 
   .animal-scale {
+    transition: none;
+  }
+
+  .reminder-bubble {
+    animation: none !important;
+  }
+
+  .reminder-charger.is-charging {
+    animation: none !important;
+  }
+
+  .reminder-beast.is-leaving .reminder-charger {
     transition: none;
   }
 }

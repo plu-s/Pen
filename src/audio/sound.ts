@@ -661,6 +661,62 @@ export function playComplete(kind: AnimalKind): void {
   else moo(ac, t + 0.05, 0.05)
 }
 
+/**
+ * A short, bright motif for reminders. Multiple animals can arrive in the
+ * same second, so the 1.5s gate keeps the fanfare from stacking.
+ */
+export function playReminderTune(kind: AnimalKind): void {
+  if (!soundOn()) return
+  // A reminder can fire before the first click. Electron's autoplay policy
+  // allows it; unlocking here keeps the alarm from being silently swallowed.
+  unlocked = true
+  const ac = acquire('reminder-tune', 1500)
+  if (!ac) return
+  const t = ac.currentTime + 0.01
+  const melody = [587.33, 739.99, 880, 1174.66, 880, 739.99, 587.33, 880]
+  const offsets = [0, 0.11, 0.22, 0.36, 0.5, 0.62, 0.74, 0.9]
+  melody.forEach((frequency, index) => {
+    const start = t + offsets[index]
+    const osc = ac.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(frequency, start)
+    const filter = ac.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 3400
+    const gain = ac.createGain()
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(
+      0.022 - index * 0.0012,
+      start + 0.012,
+    )
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28)
+    osc.connect(filter)
+    filter.connect(gain)
+    gain.connect(master!)
+    osc.start(start)
+    osc.stop(start + 0.3)
+  })
+
+  const bassNotes = [146.83, 110]
+  bassNotes.forEach((frequency, index) => {
+    const start = t + index * 0.5
+    const osc = ac.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.value = frequency
+    const gain = ac.createGain()
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(0.028, start + 0.02)
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.44)
+    osc.connect(gain)
+    gain.connect(master!)
+    osc.start(start)
+    osc.stop(start + 0.46)
+  })
+
+  if (kind === 'horse') whinny(ac, t + 1.02, 0.018)
+  else moo(ac, t + 1.02, 0.026)
+}
+
 export function playBubbleVoice(kind: AnimalKind, temper: number): void {
   const ac = acquire(`bubble-${kind}`, 1600)
   if (!ac) return
