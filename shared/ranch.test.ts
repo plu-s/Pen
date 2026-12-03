@@ -77,6 +77,25 @@ describe('ranch document', () => {
     expect(result.document.pens[0].animals[0].notes).toBe('')
     expect(result.document.settings.soundEnabled).toBe(true)
     expect(result.document.settings.wheelHintDismissed).toBe(false)
+    // A pre-guide document that already has a pen belongs to an old user.
+    expect(result.document.settings.onboardingDone).toBe(true)
+  })
+
+  it('keeps the guide available for a legacy empty pasture', () => {
+    const result = normalizeDocument({
+      schemaVersion: 1,
+      pens: [],
+      settings: {},
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.document.settings.onboardingDone).toBe(false)
+  })
+
+  it('honours an explicit onboarding flag', () => {
+    const document = documentWithPen()
+    document.settings.onboardingDone = false
+    const result = normalizeDocument(document)
+    expect(result.document.settings.onboardingDone).toBe(false)
   })
 
   it('clamps tiny progress to the minimum', () => {

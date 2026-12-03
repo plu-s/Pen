@@ -6,6 +6,7 @@ import { ConfirmSheet } from './ConfirmSheet'
 import { SignEditor } from './SignEditor'
 import { AnimalSearch } from './AnimalSearch'
 import { FieldNotice } from './FieldNotice'
+import { OnboardingGuide } from './OnboardingGuide'
 
 export function SceneOverlays() {
   useEffect(() => {
@@ -57,6 +58,7 @@ export function SceneOverlays() {
       <ConfirmSheet />
       <AnimalSearch />
       <FieldNotice />
+      <OnboardingGuide />
     </>
   )
 }

@@ -39,6 +39,8 @@ export interface RanchSettings {
   soundEnabled: boolean
   journalSize: JournalSize | null
   wheelHintDismissed: boolean
+  /** The five-step first-run guide has been completed or skipped. */
+  onboardingDone: boolean
 }
 
 /** The single document persisted in the desktop data file. */
@@ -150,6 +152,7 @@ function normalizeSettings(raw: unknown): RanchSettings {
     soundEnabled: source.soundEnabled !== false,
     journalSize: normalizeJournalSize(source.journalSize),
     wheelHintDismissed: source.wheelHintDismissed === true,
+    onboardingDone: source.onboardingDone === true,
   }
 }
 
@@ -162,6 +165,7 @@ export function emptyDocument(now = new Date()): RanchDocument {
       soundEnabled: true,
       journalSize: null,
       wheelHintDismissed: false,
+      onboardingDone: false,
     },
   }
 }
@@ -209,13 +213,26 @@ export function normalizeDocument(
     else warnings.push('有 1 个牛马圈数据损坏，已跳过')
   })
 
+  const settings = normalizeSettings(source.settings)
+  // Documents written before the first-run guide existed have no flag. A
+  // ranch that already contains pens belongs to an existing user; an empty
+  // one is a fresh pasture and may still show the guide.
+  if (
+    (!source.settings ||
+      typeof source.settings !== 'object' ||
+      !('onboardingDone' in source.settings)) &&
+    pens.length > 0
+  ) {
+    settings.onboardingDone = true
+  }
+
   return {
     document: {
       schemaVersion: RANCH_SCHEMA_VERSION,
       updatedAt:
         typeof source.updatedAt === 'string' ? source.updatedAt : now.toISOString(),
       pens,
-      settings: normalizeSettings(source.settings),
+      settings,
     },
     warnings,
   }

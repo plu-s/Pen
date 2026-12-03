@@ -229,7 +229,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           kind,
           title: kind === 'horse' ? '新马' : '新牛',
           notes: '',
-          scale: 1,
+          // A new task starts at the smallest body/progress tier.
+          scale: ANIMAL_SCALE_MIN,
           temper: 0,
           seed: randomSeed(),
           createdAt: now,

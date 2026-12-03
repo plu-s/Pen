@@ -615,8 +615,9 @@ export const Rancher = memo(function Rancher({
   const agentRef = useRef<RancherAgent | null>(null)
 
   if (!agentRef.current) {
-    // Fixed seed: the rancher starts near the pens' middle of the land, so a
-    // first-time visitor finds him without hunting.
+    // Fixed seed: the rancher starts near the pens' middle of the land, or
+    // near the middle of an empty pasture, so a first-time visitor finds him
+    // without hunting.
     const random = mulberry32(0x5a4c31)
     const pens = useFieldStore.getState().pens
     const anchor =
@@ -625,7 +626,7 @@ export const Rancher = memo(function Rancher({
             x: pens.reduce((sum, pen) => sum + pen.x, 0) / pens.length,
             y: pens.reduce((sum, pen) => sum + pen.y, 0) / pens.length,
           }
-        : undefined
+        : { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2 }
     const spawn = randomOpenSpot(pens, random, anchor)
     agentRef.current = {
       x: spawn.x,
