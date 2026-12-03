@@ -14,6 +14,8 @@
   --seal-dark: #8f2c20;
   --chalk: #f7f0da;
   --hand: "KaiTi", "Kaiti SC", "STKaiti", "KaiTi_GB2312", serif;
+  /* Matches titleBarOverlay in the Electron main window. */
+  --titlebar-height: 32px;
 }
 
 * {
@@ -65,6 +67,18 @@ textarea {
   position: fixed;
   inset: 0;
   overflow: hidden;
+}
+
+/* Invisible drag handle over the top of the pasture. The native caption
+   buttons float above the right end of this strip. */
+.titlebar-drag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar-height);
+  z-index: 50;
+  -webkit-app-region: drag;
 }
 
 /* ---------- Fixed wooden controls ---------- */
@@ -2648,7 +2662,7 @@ textarea {
 
 .guide-card {
   position: fixed;
-  top: 16px;
+  top: calc(var(--titlebar-height) + 16px);
   right: 18px;
   z-index: 66;
   width: min(470px, calc(100vw - 40px));
@@ -2784,7 +2798,7 @@ textarea {
 
 @media (max-width: 900px) {
   .guide-card {
-    top: 12px;
+    top: calc(var(--titlebar-height) + 12px);
     right: 12px;
     width: min(430px, calc(100vw - 28px));
   }

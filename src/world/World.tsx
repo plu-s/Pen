@@ -57,6 +57,8 @@ const FOCUS_MAX_ZOOM = 6
 const CAMERA_IDLE_MS = 200
 /** Breathing room between the paper sidebar and the focused pen. */
 const PEN_SIDEBAR_GAP = 16
+/** Keep a focused pen clear of the window-control strip along the top. */
+const TITLEBAR_SAFE_TOP = 40
 
 function readWheelHintDismissed(): boolean {
   return getSettings().wheelHintDismissed
@@ -506,13 +508,18 @@ export function World() {
       const zoom = clamp(
         Math.min(
           (w - lane - inset) / Math.max(1, bounds.maxX - bounds.minX),
-          (h - inset * 2) / Math.max(1, bounds.maxY - bounds.minY),
+          (h - TITLEBAR_SAFE_TOP - inset) /
+            Math.max(1, bounds.maxY - bounds.minY),
         ),
         0.65,
         FOCUS_MAX_ZOOM,
       )
       const centerX = pen.x + (bounds.minX + bounds.maxX) / 2
       const centerY = pen.y + (bounds.minY + bounds.maxY) / 2
+      // The drag strip covers the top of the window, so fit the pen into the
+      // area below it: its centre sits half the reserved gap below the
+      // viewport centre.
+      const pushDown = (TITLEBAR_SAFE_TOP - inset) / 2 / zoom
       // Near the left pasture edge the normal clamp pushes the pen under the
       // paper. Start from that clamped position and nudge the camera just
       // enough to clear the sidebar — the pasture edge stays hidden behind
@@ -530,7 +537,7 @@ export function World() {
       flyTo(
         {
           x: cameraX,
-          y: centerY,
+          y: centerY - pushDown,
           zoom,
         },
         animate,

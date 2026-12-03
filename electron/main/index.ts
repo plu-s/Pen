@@ -171,6 +171,9 @@ function registerIpc(): void {
   )
 }
 
+/** Height of the native caption buttons overlaid on the pasture. */
+const TITLEBAR_HEIGHT = 32
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -181,6 +184,16 @@ function createWindow(): void {
     backgroundColor: '#98ab6c',
     title: 'Pen · 牛马圈',
     autoHideMenuBar: true,
+    // Let the pasture fill the window all the way to the top edge; the
+    // native minimize/maximize/close buttons hover over it instead of
+    // sitting on a white title bar.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      // Transparent so the pasture texture continues behind the buttons.
+      color: '#00000000',
+      symbolColor: '#313d24',
+      height: TITLEBAR_HEIGHT,
+    },
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,
