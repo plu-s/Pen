@@ -92,11 +92,6 @@ export const PenView = memo(function PenView({
   const signWidth = Math.min(200, Math.max(102, 56 + displayName.length * 15))
   const signFont = displayName.length > 7 ? 16 : 19
 
-  const gateMid = {
-    x: (geometry.gate.gatePosts[0].x + geometry.gate.gatePosts[1].x) / 2,
-    y: (geometry.gate.gatePosts[0].y + geometry.gate.gatePosts[1].y) / 2,
-  }
-
   const signLength =
     Math.hypot(geometry.gate.sign.x, geometry.gate.sign.y) || 1
   // The sign rides just inside the gate. "radius - 78" alone drifts past
@@ -181,49 +176,9 @@ export const PenView = memo(function PenView({
           />
 
           <path
-            className="pen-dirt-wide"
-            d={geometry.path}
-            fill="none"
-            stroke="#8b7148"
-            strokeOpacity="0.07"
-            strokeWidth="68"
-            strokeLinejoin="round"
-          />
-          <path
-            className="pen-dirt"
-            d={geometry.path}
-            fill="none"
-            stroke="#7e6541"
-            strokeOpacity="0.09"
-            strokeWidth="44"
-            strokeLinejoin="round"
-          />
-          <path
-            className="pen-dirt-inner"
-            d={geometry.path}
-            fill="none"
-            stroke="#7e6541"
-            strokeOpacity="0.12"
-            strokeWidth="24"
-            strokeLinejoin="round"
-          />
-          <path
             className="pen-tint"
             d={geometry.path}
             fill={`url(#${tintId})`}
-          />
-
-          <path
-            className="gate-worn"
-            d={`M ${gateMid.x.toFixed(2)} ${gateMid.y.toFixed(
-              2,
-            )} L ${geometry.gate.sign.x.toFixed(2)} ${(
-              geometry.gate.sign.y - 12
-            ).toFixed(2)}`}
-            stroke="#947a50"
-            strokeOpacity="0.28"
-            strokeWidth="24"
-            strokeLinecap="round"
           />
 
           <path

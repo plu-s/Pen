@@ -830,11 +830,6 @@ textarea {
   pointer-events: all;
 }
 
-.pen-dirt-wide,
-.pen-dirt {
-  pointer-events: none;
-}
-
 .fence-shadow,
 .fence-wood,
 .fence-highlight {
