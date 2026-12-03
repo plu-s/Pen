@@ -172,6 +172,8 @@ export const AnimalView = memo(function AnimalView({
     base: number
     startedAt: number
   } | null>(null)
+  /** Show the meter only once the press has become a real temper hold. */
+  const holdMeterTimerRef = useRef<number | undefined>(undefined)
   const pressRef = useRef<{
     pointerId: number
     startedAt: number
@@ -633,18 +635,26 @@ export const AnimalView = memo(function AnimalView({
   const beginTemperHold = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation()
     if (event.button !== 0) return
+    const pointerId = event.pointerId
+    const startedAt = performance.now()
     pressRef.current = {
-      pointerId: event.pointerId,
-      startedAt: performance.now(),
+      pointerId,
+      startedAt,
     }
     if (doneRef.current) return
-    event.currentTarget.setPointerCapture?.(event.pointerId)
+    event.currentTarget.setPointerCapture?.(pointerId)
     holdRef.current = {
-      pointerId: event.pointerId,
+      pointerId,
       base: temperRef.current,
-      startedAt: performance.now(),
+      startedAt,
     }
-    setHolding(true)
+    // A plain click or the taps of a double-click should never flash the
+    // meter. Only reveal it (and the grabbing cursor) at the same moment
+    // the press starts changing the temper.
+    window.clearTimeout(holdMeterTimerRef.current)
+    holdMeterTimerRef.current = window.setTimeout(() => {
+      if (holdRef.current?.pointerId === pointerId) setHolding(true)
+    }, HOLD_DELAY_MS)
   }
 
   const endTemperHold = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -662,6 +672,8 @@ export const AnimalView = memo(function AnimalView({
     }
     const hold = holdRef.current
     if (!hold || event.pointerId !== hold.pointerId) return
+    window.clearTimeout(holdMeterTimerRef.current)
+    holdMeterTimerRef.current = undefined
     holdRef.current = null
     setHolding(false)
     const elapsed = performance.now() - hold.startedAt
@@ -678,6 +690,11 @@ export const AnimalView = memo(function AnimalView({
       playTemperRelease(temperRef.current)
     }
   }
+
+  useEffect(
+    () => () => window.clearTimeout(holdMeterTimerRef.current),
+    [],
+  )
 
   return (
     <>
