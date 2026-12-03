@@ -35,8 +35,6 @@ export const NO_ROOM_MESSAGE = '牧场放不下啦：先拆掉一些牛马圈吧
 export const MOVE_VIEW_MESSAGE =
   '当前视野里没有足够的空地，先回到整片牧场或移动到别处再试。'
 
-const DEFAULT_TITLES = ['新牛', '新马']
-
 export interface FieldStore {
   pens: Pen[]
   focusedPenId: string | null
@@ -44,6 +42,10 @@ export interface FieldStore {
   selectedAnimalId: string | null
   penMenuId: string | null
   editingPenId: string | null
+  /** A newly created pen that has not been given a name yet. */
+  draftPenId: string | null
+  /** A newly created animal whose journal has not been given a name yet. */
+  draftAnimalId: string | null
   confirm: ConfirmRequest | null
   searchOpen: boolean
   rancherMenu: boolean
@@ -87,14 +89,6 @@ function updatePen(
   return pens.map((pen) => (pen.id === penId ? update(pen) : pen))
 }
 
-/** A just-added animal the user never filled in — no name, no notes. */
-function isBlankAnimal(animal: Animal): boolean {
-  return (
-    (DEFAULT_TITLES.includes(animal.title) || animal.title.trim() === '') &&
-    animal.notes.trim() === ''
-  )
-}
-
 /** Progress is body size: a fully grown animal has finished its task. */
 export function isAnimalDone(animal: Animal): boolean {
   return animal.scale >= ANIMAL_SCALE_MAX - 0.001
@@ -115,14 +109,22 @@ export function isPenCrowded(pen: Pen): boolean {
   return used + 1 > capacity
 }
 
-/** Abandoning such an animal quietly removes it instead of littering the pen. */
-function discardBlankAnimal(pens: Pen[], animalId: string): Pen[] {
-  const found = findAnimal(pens, animalId)
-  if (!found || !isBlankAnimal(found.animal)) return pens
-  return updatePen(pens, found.pen.id, (pen) => ({
-    ...pen,
-    animals: pen.animals.filter((animal) => animal.id !== animalId),
-  }))
+/** Remove one pen without touching anything else. */
+function withoutPen(pens: Pen[], penId: string | null): Pen[] {
+  return penId ? pens.filter((pen) => pen.id !== penId) : pens
+}
+
+/** Remove one animal without touching anything else. */
+function withoutAnimal(pens: Pen[], animalId: string | null): Pen[] {
+  if (!animalId) return pens
+  return pens.map((pen) =>
+    pen.animals.some((animal) => animal.id === animalId)
+      ? {
+          ...pen,
+          animals: pen.animals.filter((animal) => animal.id !== animalId),
+        }
+      : pen,
+  )
 }
 
 function pensContainAnimal(pens: Pen[], animalId: string): boolean {
@@ -140,6 +142,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
   selectedAnimalId: null,
   penMenuId: null,
   editingPenId: null,
+  draftPenId: null,
+  draftAnimalId: null,
   confirm: null,
   searchOpen: false,
   rancherMenu: false,
@@ -148,9 +152,15 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       createPen: (x, y) => {
         const radius = DEFAULT_PEN_RADIUS
         const spacing = penSpacingRadius(radius)
+        const previous = get()
+        // A half-named pen or animal is discarded when another creation starts.
+        const pens = withoutAnimal(
+          withoutPen(previous.pens, previous.draftPenId),
+          previous.draftAnimalId,
+        )
         const pen: Pen = {
           id: uid(),
-          name: '新牛马圈',
+          name: '',
           seed: randomSeed(),
           x: clamp(x, spacing, WORLD_WIDTH - spacing),
           y: clamp(y, spacing, WORLD_HEIGHT - spacing),
@@ -158,7 +168,6 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           animals: [],
           createdAt: Date.now(),
         }
-        const pens = get().pens
         if (pastureOverCapacityWithRadius(pens, radius)) {
           get().showNotice(PASTURE_FULL_MESSAGE)
           return
@@ -169,6 +178,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
         }
         set({
           pens: [...pens, pen],
+          draftPenId: pen.id,
+          draftAnimalId: null,
           editingPenId: pen.id,
           focusedPenId: null,
           journalAnimalId: null,
@@ -178,12 +189,33 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       renamePen: (id, name) => {
-        const clean = name.trim() || '牛马圈'
+        const clean = name.trim().slice(0, 40)
+        const { pens, draftPenId } = get()
+        if (!pens.some((pen) => pen.id === id)) {
+          set({ editingPenId: null })
+          return
+        }
+        if (!clean) {
+          if (draftPenId === id) {
+            // An unnamed pen never becomes part of the ranch.
+            set({
+              pens: withoutPen(pens, id),
+              draftPenId: null,
+              editingPenId: null,
+            })
+            playCue('paper-close')
+          } else {
+            // Renaming an existing pen to blank keeps its current name.
+            set({ editingPenId: null })
+          }
+          return
+        }
         set({
-          pens: updatePen(get().pens, id, (pen) => ({
+          pens: updatePen(pens, id, (pen) => ({
             ...pen,
-            name: clean.slice(0, 40),
+            name: clean,
           })),
+          draftPenId: draftPenId === id ? null : draftPenId,
           editingPenId: null,
         })
         playCue('wood')
@@ -221,13 +253,21 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       addAnimal: (penId) => {
+        const state = get()
+        // An unnamed pen is not a real pen yet; naming comes first.
+        if (
+          penId === state.draftPenId ||
+          !state.pens.some((pen) => pen.id === penId)
+        ) {
+          return
+        }
         const now = Date.now()
         // Each new task comes as either a cow or a horse, by chance.
         const kind: AnimalKind = Math.random() < 0.5 ? 'cow' : 'horse'
         const animal: Animal = {
           id: uid(),
           kind,
-          title: kind === 'horse' ? '新马' : '新牛',
+          title: '',
           notes: '',
           // A new task starts at the smallest body/progress tier.
           scale: ANIMAL_SCALE_MIN,
@@ -236,13 +276,19 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           createdAt: now,
           updatedAt: now,
         }
-        const pens = updatePen(get().pens, penId, (pen) => ({
+        const basePens = withoutAnimal(
+          withoutPen(state.pens, state.draftPenId),
+          state.draftAnimalId,
+        )
+        const pens = updatePen(basePens, penId, (pen) => ({
           ...pen,
           animals: [...pen.animals, animal],
         }))
         set({
           pens,
           journalAnimalId: animal.id,
+          draftPenId: null,
+          draftAnimalId: animal.id,
           penMenuId: null,
           editingPenId: null,
         })
@@ -251,7 +297,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
 
       requestAddAnimal: (penId) => {
         const pen = get().pens.find((item) => item.id === penId)
-        if (!pen) return
+        if (!pen || penId === get().draftPenId) return
         if (!isPenCrowded(pen)) {
           get().addAnimal(penId)
           return
@@ -270,8 +316,11 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
 
       updateAnimal: (penId, animalId, patch) => {
         const now = Date.now()
+        const state = get()
+        const named =
+          patch.title !== undefined && patch.title.trim().length > 0
         set({
-          pens: updatePen(get().pens, penId, (pen) => ({
+          pens: updatePen(state.pens, penId, (pen) => ({
             ...pen,
             animals: pen.animals.map((animal) =>
               animal.id === animalId
@@ -291,6 +340,10 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                 : animal,
             ),
           })),
+          draftAnimalId:
+            named && state.draftAnimalId === animalId
+              ? null
+              : state.draftAnimalId,
         })
       },
 
@@ -335,33 +388,62 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       focusPen: (id) => {
-        const { journalAnimalId, pens, focusedPenId, selectedAnimalId } = get()
-        const nextPens = journalAnimalId
-          ? discardBlankAnimal(pens, journalAnimalId)
-          : pens
+        const {
+          journalAnimalId,
+          pens,
+          focusedPenId,
+          selectedAnimalId,
+          draftPenId,
+          draftAnimalId,
+        } = get()
+        const discardAnimalId =
+          draftAnimalId !== null && journalAnimalId === draftAnimalId
+            ? draftAnimalId
+            : null
+        const nextPens = withoutPen(
+          withoutAnimal(pens, discardAnimalId),
+          draftPenId,
+        )
+        const nextFocus = id === draftPenId ? null : id
         const discardedSelection =
-          nextPens !== pens && selectedAnimalId === journalAnimalId
+          discardAnimalId !== null && selectedAnimalId === discardAnimalId
         set({
-          focusedPenId: id,
+          focusedPenId: nextFocus,
           journalAnimalId: null,
           pens: nextPens,
           selectedAnimalId: discardedSelection ? null : selectedAnimalId,
           penMenuId: null,
           editingPenId: null,
+          draftPenId: null,
+          draftAnimalId: discardAnimalId ? null : draftAnimalId,
         })
-        if (focusedPenId !== id) playCue(id ? 'whoosh-in' : 'whoosh-out')
+        if (focusedPenId !== nextFocus) {
+          playCue(nextFocus ? 'whoosh-in' : 'whoosh-out')
+        }
       },
 
       openJournal: (id) => {
-        const { journalAnimalId, pens, selectedAnimalId } = get()
-        const nextPens =
-          journalAnimalId && journalAnimalId !== id
-            ? discardBlankAnimal(pens, journalAnimalId)
-            : pens
+        const {
+          journalAnimalId,
+          pens,
+          selectedAnimalId,
+          draftPenId,
+          draftAnimalId,
+        } = get()
+        // Closing or switching away from an unnamed new animal drops it.
+        const discardAnimalId =
+          draftAnimalId !== null &&
+          journalAnimalId === draftAnimalId &&
+          id !== draftAnimalId
+            ? draftAnimalId
+            : null
+        const nextPens = withoutPen(
+          withoutAnimal(pens, discardAnimalId),
+          draftPenId,
+        )
         const discardedSelection =
-          nextPens !== pens && selectedAnimalId === journalAnimalId
+          discardAnimalId !== null && selectedAnimalId === discardAnimalId
         set({
-          // Closing or switching away from a never-filled-in animal removes it.
           pens: nextPens,
           journalAnimalId: id,
           selectedAnimalId:
@@ -369,6 +451,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           penMenuId: null,
           editingPenId: null,
           rancherMenu: false,
+          draftPenId: null,
+          draftAnimalId: discardAnimalId ? null : draftAnimalId,
         })
       },
 
@@ -377,13 +461,30 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       setPenMenu: (id) => {
+        const { pens, draftPenId, editingPenId } = get()
+        if (id && id === draftPenId) return
+        const dropDraft =
+          id !== null && draftPenId !== null && draftPenId !== id
         if (id) playCue('wood')
-        set({ penMenuId: id })
+        set({
+          pens: dropDraft ? withoutPen(pens, draftPenId) : pens,
+          draftPenId: dropDraft ? null : draftPenId,
+          editingPenId: dropDraft ? null : editingPenId,
+          penMenuId: id,
+        })
       },
 
       setEditingPen: (id) => {
-        playCue(id ? 'paper-open' : 'paper-close')
-        set({ editingPenId: id, penMenuId: null })
+        const { pens, draftPenId } = get()
+        const dropDraft = draftPenId !== null && draftPenId !== id
+        set({
+          pens: dropDraft ? withoutPen(pens, draftPenId) : pens,
+          draftPenId: dropDraft ? null : draftPenId,
+          editingPenId: id,
+          penMenuId: null,
+        })
+        if (dropDraft) playCue('paper-close')
+        else playCue(id ? 'paper-open' : 'paper-close')
       },
 
       requestDeletePen: (id) => {
@@ -433,6 +534,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           focusedPenId,
           journalAnimalId,
           selectedAnimalId,
+          draftPenId,
+          draftAnimalId,
         } = get()
         if (!confirm) return
 
@@ -468,6 +571,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                 ? selectedAnimalId
                 : null,
             penMenuId: null,
+            draftPenId:
+              draftPenId === confirm.penId ? null : draftPenId,
             editingPenId:
               get().editingPenId &&
               !nextPens.some((pen) => pen.id === get().editingPenId)
@@ -493,6 +598,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
             pensContainAnimal(nextPens, selectedAnimalId)
               ? selectedAnimalId
               : null,
+          draftAnimalId:
+            draftAnimalId === confirm.animalId ? null : draftAnimalId,
         })
       },
 
@@ -502,11 +609,14 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       openSearch: () => {
+        const { pens, draftPenId } = get()
         playCue('paper-open')
         set({
+          pens: withoutPen(pens, draftPenId),
           searchOpen: true,
           penMenuId: null,
           editingPenId: null,
+          draftPenId: null,
           rancherMenu: false,
         })
       },
@@ -517,8 +627,15 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       openRancherMenu: () => {
+        const { pens, draftPenId } = get()
         playCue('wood')
-        set({ rancherMenu: true, penMenuId: null, editingPenId: null })
+        set({
+          pens: withoutPen(pens, draftPenId),
+          rancherMenu: true,
+          penMenuId: null,
+          editingPenId: null,
+          draftPenId: null,
+        })
       },
 
       closeRancherMenu: () => {

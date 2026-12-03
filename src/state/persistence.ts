@@ -13,10 +13,25 @@ let pendingSince = 0
 let lastNoticeAt = 0
 
 function buildDocument(): RanchDocument {
+  const state = useFieldStore.getState()
+  // A pen or animal still waiting for its name is a draft: it is visible in
+  // the scene, but it never reaches the data file until it has a name.
+  const pens = state.pens
+    .filter((pen) => pen.id !== state.draftPenId)
+    .map((pen) =>
+      state.draftAnimalId
+        ? {
+            ...pen,
+            animals: pen.animals.filter(
+              (animal) => animal.id !== state.draftAnimalId,
+            ),
+          }
+        : pen,
+    )
   return {
     schemaVersion: 1,
     updatedAt: new Date().toISOString(),
-    pens: useFieldStore.getState().pens,
+    pens,
     settings: getSettings(),
   }
 }

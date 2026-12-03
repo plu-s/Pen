@@ -78,10 +78,14 @@ function allAnimals(pens: Pen[]): Animal[] {
 function inferCompleted(
   pens: Pen[],
   focusedPenId: string | null,
+  draftPenId: string | null,
 ): CompletedMap {
-  const animals = allAnimals(pens)
+  const committed = draftPenId
+    ? pens.filter((pen) => pen.id !== draftPenId)
+    : pens
+  const animals = allAnimals(committed)
   return {
-    createPen: pens.length > 0,
+    createPen: committed.length > 0,
     addAnimal: animals.length > 0,
     enterPen: focusedPenId !== null,
     viewJournal: false,
@@ -110,6 +114,7 @@ export function OnboardingGuide() {
   const focusedPenId = useFieldStore((state) => state.focusedPenId)
   const journalAnimalId = useFieldStore((state) => state.journalAnimalId)
   const editingPenId = useFieldStore((state) => state.editingPenId)
+  const draftPenId = useFieldStore((state) => state.draftPenId)
   const onboardingDone = useSyncExternalStore(
     subscribeSettings,
     () => getSettings().onboardingDone,
@@ -118,7 +123,7 @@ export function OnboardingGuide() {
 
   const [completed, setCompleted] = useState<CompletedMap>(() => {
     const state = useFieldStore.getState()
-    return inferCompleted(state.pens, state.focusedPenId)
+    return inferCompleted(state.pens, state.focusedPenId, state.draftPenId)
   })
   const completedRef = useRef(completed)
   const [skipped, setSkipped] = useState(false)
@@ -135,8 +140,11 @@ export function OnboardingGuide() {
   }, [])
 
   useEffect(() => {
-    const animals = allAnimals(pens)
-    if (pens.length > 0) mark('createPen')
+    const committed = draftPenId
+      ? pens.filter((pen) => pen.id !== draftPenId)
+      : pens
+    const animals = allAnimals(committed)
+    if (committed.length > 0) mark('createPen')
     if (animals.length > 0 && journalAnimalId === null) mark('addAnimal')
     if (focusedPenId) mark('enterPen')
     if (animals.some(isAnimalDone)) mark('progress')
@@ -152,7 +160,7 @@ export function OnboardingGuide() {
     }
     previousTemperRef.current = next
     if (temperChanged) mark('temper')
-  }, [pens, focusedPenId, journalAnimalId, mark])
+  }, [pens, focusedPenId, journalAnimalId, draftPenId, mark])
 
   const currentStep =
     STEPS.find((step) => !completed[step.key]) ?? null
@@ -194,9 +202,11 @@ export function OnboardingGuide() {
 
   const targetSelector = useMemo(() => {
     if (!active || !currentStep || completion) return null
-    if (currentStep.key === 'createPen') return '.rancher-hit'
+    if (currentStep.key === 'createPen') {
+      return editingPenId ? '.sign-editor input' : '.rancher-hit'
+    }
     if (currentStep.key === 'addAnimal') {
-      return editingPenId ? '.sign-editor input' : '.pen-add-animal'
+      return '.pen-add-animal'
     }
     if (currentStep.key === 'enterPen') {
       return pens[0]
@@ -215,6 +225,9 @@ export function OnboardingGuide() {
       ring.style.display = 'none'
       return
     }
+    // The sign editor floats above the guide ring (z-index 80 vs 64); lift
+    // the ring only for this target so the naming input stays highlighted.
+    ring.style.zIndex = targetSelector.includes('.sign-editor') ? '82' : ''
     let frame = 0
     const place = () => {
       const target = document.querySelector(targetSelector)
@@ -257,14 +270,14 @@ export function OnboardingGuide() {
     : STEPS.length
 
   const namingPen =
-    currentStep?.key === 'addAnimal' && editingPenId !== null
+    currentStep?.key === 'createPen' && editingPenId !== null
   const instruction = namingPen
     ? '先给牛马圈起个名字'
     : animalMissing
       ? '先点「+」添一头还没吃饱的牛马'
       : currentStep?.instruction ?? ''
   const detail = namingPen
-    ? '回车落名，再点圈里的「+」添牛马。'
+    ? '回车落名；没有名字就不会建圈。'
     : animalMissing
       ? '记得在档案里起个名字，它才会留下。'
       : currentStep?.detail ?? ''

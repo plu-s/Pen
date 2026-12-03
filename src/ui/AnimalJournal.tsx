@@ -115,7 +115,8 @@ export function AnimalJournal() {
     }
     const input = titleRef.current
     input?.focus()
-    if (['新牛', '新马'].includes(found.animal.title)) input?.select()
+    if (!found.animal.title) input?.setSelectionRange(0, 0)
+    else if (['新牛', '新马'].includes(found.animal.title)) input?.select()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found?.animal.id])
 

@@ -20,8 +20,11 @@ export function SignEditor() {
     setValue(pen.name)
     cancelled.current = false
     const timer = window.setTimeout(() => {
-      inputRef.current?.focus()
-      inputRef.current?.select()
+      const input = inputRef.current
+      if (!input) return
+      input.focus()
+      if (pen.name) input.select()
+      else input.setSelectionRange(0, 0)
     }, 40)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -38,11 +41,18 @@ export function SignEditor() {
       if (sign && wrap) {
         const rect = sign.getBoundingClientRect()
         const width = 238
+        const height = wrap.offsetHeight || 96
         wrap.style.left = `${Math.min(
           Math.max(rect.left + rect.width / 2, width / 2 + 14),
           window.innerWidth - width / 2 - 14,
         )}px`
-        wrap.style.top = `${Math.max(rect.top - 4, 98)}px`
+        // The paper hangs above the sign (translateY(-100%)), so its `top`
+        // is the bottom edge. Keep that edge far enough down for the whole
+        // paper — and the focused input — to stay on screen.
+        wrap.style.top = `${Math.min(
+          Math.max(rect.top - 4, height + 14),
+          window.innerHeight - 14,
+        )}px`
       }
       frame = requestAnimationFrame(follow)
     }
@@ -54,7 +64,7 @@ export function SignEditor() {
 
   const commit = () => {
     if (cancelled.current) return
-    renamePen(pen.id, value.trim() || pen.name)
+    renamePen(pen.id, value.trim())
   }
 
   return (

@@ -39,7 +39,7 @@ export interface RanchSettings {
   soundEnabled: boolean
   journalSize: JournalSize | null
   wheelHintDismissed: boolean
-  /** The five-step first-run guide has been completed or skipped. */
+  /** The first-run guide has been completed or skipped. */
   onboardingDone: boolean
 }
 

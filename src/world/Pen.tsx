@@ -405,7 +405,7 @@ export const PenView = memo(function PenView({
 
         <div
           className="animal-layer is-interactive"
-          aria-label={`${pen.name} 里的牛马`}
+          aria-label={`${pen.name || '未命名牛马圈'} 里的牛马`}
         >
           {pen.animals.map((animal) => (
             <AnimalView
@@ -426,7 +426,7 @@ export const PenView = memo(function PenView({
             top: addPoint.y,
           }}
           title="添一头牛马"
-          aria-label={`给「${pen.name}」添一头牛马`}
+          aria-label={`给「${pen.name || '未命名牛马圈'}」添一头牛马`}
           data-ui="true"
           onPointerDown={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
