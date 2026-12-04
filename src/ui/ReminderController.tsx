@@ -20,6 +20,7 @@ const SCAN_MS = 1000
  */
 export function ReminderController() {
   const pens = useFieldStore((state) => state.pens)
+  const grazingPenIds = useFieldStore((state) => state.grazingPenIds)
   const setAnimalReminder = useFieldStore((state) => state.setAnimalReminder)
   const [views, setViews] = useState<ReminderView[]>([])
   const signatureRef = useRef('')
@@ -39,33 +40,66 @@ export function ReminderController() {
       () => false,
       skip,
     )
-    const next: ReminderView[] = due.map((entry) => ({
-      key: `${entry.animal.id}:${entry.at}`,
-      penId: entry.pen.id,
-      animalId: entry.animal.id,
-      at: entry.at,
-      title: entry.animal.title,
-      kind: entry.animal.kind,
-      seed: entry.animal.seed,
-      // A contented animal has its temper dormant in the pasture too.
-      temper: isAnimalDone(entry.animal) ? 0 : entry.animal.temper,
-    }))
+    // The on-screen herd: due reminders first, then the animals of every
+    // released pen. One animal is always one beast — a due reminder simply
+    // takes over its grazing beast instead of spawning a second copy.
+    const next: ReminderView[] = []
+    const seen = new Set<string>()
+    for (const entry of due) {
+      seen.add(entry.animal.id)
+      next.push({
+        key: entry.animal.id,
+        penId: entry.pen.id,
+        animalId: entry.animal.id,
+        at: entry.at,
+        title: entry.animal.title,
+        kind: entry.animal.kind,
+        seed: entry.animal.seed,
+        // A contented animal has its temper dormant in the pasture too.
+        temper: isAnimalDone(entry.animal) ? 0 : entry.animal.temper,
+        grazing: false,
+        mute:
+          isAnimalDone(entry.animal) || entry.animal.title.trim() === '',
+      })
+    }
+    for (const pen of pens) {
+      if (!state.grazingPenIds.includes(pen.id)) continue
+      for (const animal of pen.animals) {
+        if (skip?.has(animal.id) || seen.has(animal.id)) continue
+        seen.add(animal.id)
+        next.push({
+          key: animal.id,
+          penId: pen.id,
+          animalId: animal.id,
+          // A grazing beast carries no reminder time and is never dismissed.
+          at: 0,
+          title: animal.title,
+          kind: animal.kind,
+          seed: animal.seed,
+          temper: isAnimalDone(animal) ? 0 : animal.temper,
+          grazing: true,
+          mute: isAnimalDone(animal) || animal.title.trim() === '',
+        })
+      }
+    }
     const signature = JSON.stringify(next)
     if (signature === signatureRef.current) return
     signatureRef.current = signature
     setViews(next)
 
     const announced = announcedRef.current
-    const liveKeys = new Set(next.map((view) => view.key))
+    // Only reminders get the fanfare; a herd going out to graze stays quiet.
+    const liveReminderKeys = new Set(
+      next.filter((view) => !view.grazing).map((view) => view.key),
+    )
     let fresh: ReminderView | null = null
     for (const view of next) {
-      if (!announced.has(view.key)) {
-        announced.add(view.key)
-        fresh ??= view
-      }
+      if (view.grazing || announced.has(view.key)) continue
+      announced.add(view.key)
+      fresh ??= view
     }
     for (const key of announced) {
-      if (!liveKeys.has(key)) announced.delete(key)
+      if (!liveReminderKeys.has(key)) announced.delete(key)
     }
     if (fresh) playReminderTune(fresh.kind)
     desktopApi?.setReminders(next)
@@ -84,10 +118,10 @@ export function ReminderController() {
     }
   }, [sync])
 
-  // A clear or retime is reflected in the store immediately.
+  // A clear, retime, release or homecoming is reflected immediately.
   useEffect(() => {
     sync()
-  }, [pens, sync])
+  }, [pens, grazingPenIds, sync])
 
   useEffect(() => {
     desktopApi?.onReminderDismissed((dismissal) => {
@@ -100,8 +134,8 @@ export function ReminderController() {
     })
   }, [setAnimalReminder])
 
-  // The pasture animal steps out of the pen while its reminder is on the
-  // screen overlay, and comes back when that reminder is dismissed.
+  // The pasture animal steps out of the pen while it is on the screen
+  // overlay — reminding or grazing — and comes back once it leaves the stage.
   useLayoutEffect(() => {
     const root = document.documentElement
     const ids = new Set(views.map((view) => view.animalId))

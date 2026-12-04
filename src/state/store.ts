@@ -50,10 +50,14 @@ export interface FieldStore {
   searchOpen: boolean
   rancherMenu: boolean
   notice: { id: number; message: string } | null
+  /** Pens whose whole herd is out grazing the screen. Never persisted. */
+  grazingPenIds: string[]
 
   createPen: (x: number, y: number) => void
   renamePen: (id: string, name: string) => void
   expandPen: (id: string) => void
+  /** Release a pen's herd onto the screen, or herd it back home. */
+  togglePenGrazing: (id: string) => void
   addAnimal: (penId: string) => void
   requestAddAnimal: (penId: string) => void
   updateAnimal: (
@@ -153,6 +157,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
   searchOpen: false,
   rancherMenu: false,
   notice: null,
+  grazingPenIds: [],
 
       createPen: (x, y) => {
         const radius = DEFAULT_PEN_RADIUS
@@ -255,6 +260,22 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
         }
         set({ pens: relaxed, penMenuId: null })
         playCue('creak')
+      },
+
+      togglePenGrazing: (id) => {
+        const { pens, grazingPenIds, draftPenId } = get()
+        const pen = pens.find((item) => item.id === id)
+        if (!pen || id === draftPenId) return
+        const isOut = grazingPenIds.includes(id)
+        // An empty pen has no herd to put out on the screen.
+        if (!isOut && pen.animals.length === 0) return
+        set({
+          grazingPenIds: isOut
+            ? grazingPenIds.filter((item) => item !== id)
+            : [...grazingPenIds, id],
+          penMenuId: null,
+        })
+        playCue(isOut ? 'whoosh-in' : 'whoosh-out')
       },
 
       addAnimal: (penId) => {
@@ -570,6 +591,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           selectedAnimalId,
           draftPenId,
           draftAnimalId,
+          grazingPenIds,
         } = get()
         if (!confirm) return
 
@@ -605,6 +627,9 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                 ? selectedAnimalId
                 : null,
             penMenuId: null,
+            grazingPenIds: grazingPenIds.filter(
+              (id) => id !== confirm.penId,
+            ),
             draftPenId:
               draftPenId === confirm.penId ? null : draftPenId,
             editingPenId:
@@ -625,6 +650,11 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
         set({
           pens: nextPens,
           confirm: null,
+          // A released pen whose last animal left the herd has nothing left
+          // out on the screen; it quietly stops grazing.
+          grazingPenIds: grazingPenIds.filter((id) =>
+            nextPens.some((pen) => pen.id === id && pen.animals.length > 0),
+          ),
           journalAnimalId:
             journalAnimalId === confirm.animalId ? null : journalAnimalId,
           selectedAnimalId:

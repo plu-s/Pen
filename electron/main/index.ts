@@ -183,6 +183,8 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
       kind: item.kind,
       seed: item.seed,
       temper: Math.max(0, Math.min(1, item.temper)),
+      grazing: item.grazing === true,
+      mute: item.mute === true,
     })
     if (list.length >= 100) break
   }

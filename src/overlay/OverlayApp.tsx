@@ -17,6 +17,13 @@ interface ActiveReminder extends ReminderView {
   phase: ReminderPhase
 }
 
+/** One transient bubble currently floating over a grazing beast. */
+interface GrazingBubble {
+  key: string
+  bornAt: number
+  lifetime: number
+}
+
 interface Roamer {
   x: number
   y: number
@@ -30,12 +37,55 @@ interface Roamer {
 
 const LEAVE_MS = 180
 
+/* Grazing-herd chatter — the same cadence the pens use in the pasture, so a
+   released herd talks now and then instead of wearing a standing label. */
+/** How long one grazing bubble stays up. */
+const GRAZE_LIFETIME_MIN = 3800
+const GRAZE_LIFETIME_MAX = 5200
+/** Gap between two bubbles from the same pen. */
+const GRAZE_GAP_MIN = 3400
+const GRAZE_GAP_MAX = 6200
+/** After a pen shows two bubbles, a long quiet stretch. */
+const GRAZE_PAIR_REST_MIN = 15000
+const GRAZE_PAIR_REST_MAX = 26000
+/** One animal should not keep talking over and over. */
+const GRAZE_COOLDOWN = 24000
+/** Different pens do not start talking in unison. */
+const GRAZE_GLOBAL_GAP = 1100
+const GRAZE_MAX_PER_PEN = 2
+const GRAZE_TICK_MS = 400
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
 function beastWidth(width: number, height: number): number {
   return clamp(Math.min(width, height) * 0.14, 84, 128)
+}
+
+/** Mirrors the pen's own speaker choice: grumpy animals pipe up more. */
+function pickGrazeSpeaker(
+  members: ActiveReminder[],
+  speaking: GrazingBubble[],
+  lastSpoke: Map<string, number>,
+  now: number,
+): ActiveReminder | null {
+  const busy = new Set(speaking.map((bubble) => bubble.key))
+  const candidates = members.filter((item) => {
+    if (item.mute) return false
+    if (busy.has(item.key)) return false
+    const cooldown = GRAZE_COOLDOWN * (1 - item.temper * 0.65)
+    return now - (lastSpoke.get(item.key) ?? -Infinity) > cooldown
+  })
+  if (candidates.length === 0) return null
+  const weights = candidates.map((item) => 0.2 + item.temper * 5)
+  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  let roll = Math.random() * total
+  for (let index = 0; index < candidates.length; index += 1) {
+    if (roll < weights[index]) return candidates[index]
+    roll -= weights[index]
+  }
+  return candidates[candidates.length - 1]
 }
 
 /**
@@ -63,6 +113,14 @@ export function OverlayApp() {
   const suppressedRef = useRef(new Set<string>())
   const removeTimersRef = useRef(new Map<string, number>())
   const interactiveRef = useRef(false)
+  /** Which grazing beasts currently carry a transient bubble. */
+  const [speakingKeys, setSpeakingKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+  const grazeSpeakingRef = useRef<GrazingBubble[]>([])
+  const grazeNextAtRef = useRef(new Map<string, number>())
+  const grazeLastSpokeRef = useRef(new Map<string, number>())
+  const grazeLastSpawnRef = useRef(-Infinity)
 
   const baseSize = beastWidth(viewport.w, viewport.h)
   const size = Math.round(
@@ -231,7 +289,10 @@ export function OverlayApp() {
   useEffect(() => {
     const incoming = new Map(reminders.map((view) => [view.key, view]))
     for (const key of suppressedRef.current) {
-      if (!incoming.has(key)) suppressedRef.current.delete(key)
+      const view = incoming.get(key)
+      // Gone entirely, or back as an ordinary grazing beast: either way the
+      // suppression has done its job and the beast may return to the stage.
+      if (!view || view.grazing) suppressedRef.current.delete(key)
     }
 
     const additions = reminders.filter(
@@ -273,6 +334,30 @@ export function OverlayApp() {
       setActive((previous) => [...previous, ...next])
     }
 
+    // A beast dismissed as a reminder whose snapshot came back — its pen is
+    // still out grazing — returns to the stage instead of fading away.
+    const revivals = activeRef.current.filter(
+      (item) =>
+        item.phase === 'leaving' &&
+        incoming.has(item.key) &&
+        !suppressedRef.current.has(item.key),
+    )
+    if (revivals.length > 0) {
+      const keys = new Set(revivals.map((item) => item.key))
+      for (const key of keys) {
+        const timer = removeTimersRef.current.get(key)
+        if (timer !== undefined) {
+          window.clearTimeout(timer)
+          removeTimersRef.current.delete(key)
+        }
+      }
+      setActive((previous) =>
+        previous.map((item) =>
+          keys.has(item.key) ? { ...item, phase: 'roaming' } : item,
+        ),
+      )
+    }
+
     const updates = new Map<string, ReminderView>()
     for (const item of activeRef.current) {
       const view = incoming.get(item.key)
@@ -281,7 +366,10 @@ export function OverlayApp() {
         (view.title !== item.title ||
           view.temper !== item.temper ||
           view.kind !== item.kind ||
-          view.seed !== item.seed)
+          view.seed !== item.seed ||
+          view.at !== item.at ||
+          view.grazing !== item.grazing ||
+          view.mute !== item.mute)
       ) {
         updates.set(item.key, view)
       }
@@ -297,6 +385,9 @@ export function OverlayApp() {
                 temper: view.temper,
                 kind: view.kind,
                 seed: view.seed,
+                at: view.at,
+                grazing: view.grazing,
+                mute: view.mute,
               }
             : item
         }),
@@ -423,6 +514,101 @@ export function OverlayApp() {
     }
   }, [viewport])
 
+  // A released herd talks like the herd back home in its pen: one
+  // short-lived bubble now and then, never a standing label.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = performance.now()
+      const herd = activeRef.current.filter(
+        (item) => item.grazing && item.phase !== 'leaving',
+      )
+      // Prune bookkeeping for pens and beasts that left the stage, so the
+      // maps never grow over a long session.
+      const penIds = new Set(herd.map((item) => item.penId))
+      for (const penId of grazeNextAtRef.current.keys()) {
+        if (!penIds.has(penId)) grazeNextAtRef.current.delete(penId)
+      }
+      const liveKeys = new Set(herd.map((item) => item.key))
+      for (const key of grazeLastSpokeRef.current.keys()) {
+        if (!liveKeys.has(key)) grazeLastSpokeRef.current.delete(key)
+      }
+
+      const alive = grazeSpeakingRef.current.filter(
+        (bubble) =>
+          liveKeys.has(bubble.key) && now < bubble.bornAt + bubble.lifetime,
+      )
+      let changed = alive.length !== grazeSpeakingRef.current.length
+      grazeSpeakingRef.current = alive
+
+      for (const penId of penIds) {
+        const members = herd.filter((item) => item.penId === penId)
+        const speaking = grazeSpeakingRef.current.filter((bubble) =>
+          members.some((item) => item.key === bubble.key),
+        )
+        const nextAt = grazeNextAtRef.current.get(penId)
+        if (nextAt === undefined) {
+          // A freshly released pen needs a moment before the first word.
+          const heat = members.reduce(
+            (highest, item) => Math.max(highest, item.mute ? 0 : item.temper),
+            0,
+          )
+          grazeNextAtRef.current.set(
+            penId,
+            now + (1200 + Math.random() * 3000) * (1 - heat * 0.4),
+          )
+          continue
+        }
+        if (now < nextAt) continue
+        if (speaking.length >= GRAZE_MAX_PER_PEN) continue
+        if (now - grazeLastSpawnRef.current < GRAZE_GLOBAL_GAP) continue
+
+        const speaker = pickGrazeSpeaker(
+          members,
+          grazeSpeakingRef.current,
+          grazeLastSpokeRef.current,
+          now,
+        )
+        if (!speaker) {
+          grazeNextAtRef.current.set(penId, now + 5000)
+          continue
+        }
+        grazeSpeakingRef.current = [
+          ...grazeSpeakingRef.current,
+          {
+            key: speaker.key,
+            bornAt: now,
+            lifetime:
+              GRAZE_LIFETIME_MIN +
+              Math.random() * (GRAZE_LIFETIME_MAX - GRAZE_LIFETIME_MIN),
+          },
+        ]
+        grazeLastSpokeRef.current.set(speaker.key, now)
+        grazeLastSpawnRef.current = now
+        const shown = speaking.length + 1
+        const gapScale = 1 - speaker.temper * 0.6
+        grazeNextAtRef.current.set(
+          penId,
+          now +
+            (shown >= GRAZE_MAX_PER_PEN
+              ? GRAZE_PAIR_REST_MIN +
+                Math.random() * (GRAZE_PAIR_REST_MAX - GRAZE_PAIR_REST_MIN)
+              : GRAZE_GAP_MIN +
+                Math.random() * (GRAZE_GAP_MAX - GRAZE_GAP_MIN)) *
+              gapScale,
+        )
+        changed = true
+      }
+
+      if (changed) {
+        setSpeakingKeys(
+          new Set(grazeSpeakingRef.current.map((bubble) => bubble.key)),
+        )
+      }
+    }, GRAZE_TICK_MS)
+
+    return () => window.clearInterval(timer)
+  }, [])
+
   // Only the animal and its bubble should capture the cursor. The main
   // process samples the global cursor (forwarded mousemove is unreliable on
   // a non-focusable transparent window) and this stage toggles click-through.
@@ -448,12 +634,13 @@ export function OverlayApp() {
 
   function handleKeyDown(
     event: ReactKeyboardEvent<HTMLDivElement>,
-    key: string,
+    item: ActiveReminder,
   ) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       event.stopPropagation()
-      dismiss(key)
+      // A grazing beast is not a reminder: its way home is the pen's menu.
+      if (!item.grazing) dismiss(item.key)
     }
   }
 
@@ -461,7 +648,7 @@ export function OverlayApp() {
     <div
       className="reminder-herd"
       role="region"
-      aria-label="到点提醒"
+      aria-label="屏幕上的牛马"
       style={{ '--beast-size': `${size}px` } as CSSProperties}
     >
       {active.map((item) => {
@@ -518,12 +705,16 @@ export function OverlayApp() {
                   className="reminder-art"
                   role="button"
                   tabIndex={0}
-                  aria-label={`提醒：${item.title || '无题'}`}
+                  aria-label={
+                    item.grazing
+                      ? item.title || '无题'
+                      : `提醒：${item.title || '无题'}`
+                  }
                   onDoubleClick={(event) => {
                     event.stopPropagation()
-                    dismiss(item.key)
+                    if (!item.grazing) dismiss(item.key)
                   }}
-                  onKeyDown={(event) => handleKeyDown(event, item.key)}
+                  onKeyDown={(event) => handleKeyDown(event, item)}
                 >
                   {item.kind === 'horse' ? (
                     <HorseArt variant={variant} seed={item.seed} />
@@ -532,16 +723,18 @@ export function OverlayApp() {
                   )}
                 </div>
               </div>
-              <div
-                className="reminder-bubble"
-                title={item.title || '无题'}
-                onDoubleClick={(event) => {
-                  event.stopPropagation()
-                  dismiss(item.key)
-                }}
-              >
-                <strong title={item.title}>{item.title || '无题'}</strong>
-              </div>
+              {(!item.grazing || speakingKeys.has(item.key)) && (
+                <div
+                  className="reminder-bubble"
+                  title={item.title || '无题'}
+                  onDoubleClick={(event) => {
+                    event.stopPropagation()
+                    if (!item.grazing) dismiss(item.key)
+                  }}
+                >
+                  <strong title={item.title}>{item.title || '无题'}</strong>
+                </div>
+              )}
             </div>
           </div>
         )

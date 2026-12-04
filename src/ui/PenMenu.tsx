@@ -7,14 +7,17 @@ import { MAX_PEN_RADIUS } from '../world/geometry'
 export function PenMenu() {
   const pens = useFieldStore((state) => state.pens)
   const penMenuId = useFieldStore((state) => state.penMenuId)
+  const grazingPenIds = useFieldStore((state) => state.grazingPenIds)
   const setPenMenu = useFieldStore((state) => state.setPenMenu)
   const setEditingPen = useFieldStore((state) => state.setEditingPen)
   const expandPen = useFieldStore((state) => state.expandPen)
+  const togglePenGrazing = useFieldStore((state) => state.togglePenGrazing)
   const requestDeletePen = useFieldStore((state) => state.requestDeletePen)
 
   const pen = penMenuId
     ? (pens.find((item) => item.id === penMenuId) ?? null)
     : null
+  const grazing = pen ? grazingPenIds.includes(pen.id) : false
   const [position, setPosition] = useState({ left: 0, top: 0 })
 
   useLayoutEffect(() => {
@@ -67,6 +70,16 @@ export function PenMenu() {
         >
           <span className="pen-menu-rope" aria-hidden="true" />
           <button onClick={() => setEditingPen(pen.id)}>改个名字</button>
+          <button
+            disabled={!grazing && pen.animals.length === 0}
+            onClick={() => togglePenGrazing(pen.id)}
+          >
+            {grazing
+              ? '赶回牛马圈'
+              : pen.animals.length === 0
+                ? '圈里没有牛马'
+                : '放出去吃草'}
+          </button>
           <button
             disabled={pen.radius >= MAX_PEN_RADIUS}
             onClick={() => expandPen(pen.id)}

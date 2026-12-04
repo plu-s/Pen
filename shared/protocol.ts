@@ -30,8 +30,9 @@ export interface SaveResult {
 }
 
 /**
- * The serialisable snapshot an animal reminder sends to the screen overlay.
- * It is intentionally free of store references and file paths.
+ * The serialisable snapshot of one animal on the screen overlay. It is
+ * intentionally free of store references and file paths. A view is either a
+ * due reminder or one beast of a herd released to graze the screen.
  */
 export interface ReminderView {
   key: string
@@ -42,6 +43,12 @@ export interface ReminderView {
   kind: AnimalKind
   seed: number
   temper: number
+  /** True when the beast is out grazing, not reminding: transient bubbles
+      only, and never dismissible from the overlay. */
+  grazing: boolean
+  /** True when the beast never gets a grazing bubble (no name, or already
+      fully grown). */
+  mute: boolean
 }
 
 export interface ReminderDismissal {
