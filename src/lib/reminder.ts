@@ -70,29 +70,15 @@ export function parseDateTimeLocalValue(value: string): number | null {
   return date.getTime()
 }
 
-export function inOneHour(now = Date.now()): number {
-  return now + 60 * 60 * 1000
+/** A moment this many whole hours from now. */
+export function inHours(hours: number, now = Date.now()): number {
+  return now + hours * 60 * 60 * 1000
 }
 
-/** The next occurrence of a local wall-clock time (today, or tomorrow). */
-export function nextAt(hour: number, minute: number, now = Date.now()): number {
-  const date = new Date(now)
-  date.setSeconds(0, 0)
-  date.setHours(hour, minute, 0, 0)
-  if (date.getTime() <= now) date.setDate(date.getDate() + 1)
-  return date.getTime()
-}
-
-/** A local wall-clock time on the next calendar day. */
-export function tomorrowAt(
-  hour: number,
-  minute: number,
-  now = Date.now(),
-): number {
+/** Tomorrow at the same wall-clock time. */
+export function tomorrowSameTime(now = Date.now()): number {
   const date = new Date(now)
   date.setDate(date.getDate() + 1)
-  date.setHours(hour, minute, 0, 0)
-  date.setSeconds(0, 0)
   return date.getTime()
 }
 

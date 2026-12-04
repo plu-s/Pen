@@ -3,11 +3,10 @@ import type { Animal, Pen } from '@shared/ranch'
 import {
   findDueReminders,
   formatReminderAt,
-  inOneHour,
-  nextAt,
+  inHours,
   parseDateTimeLocalValue,
   toDateTimeLocalValue,
-  tomorrowAt,
+  tomorrowSameTime,
 } from './reminder'
 
 const BASE = new Date(2026, 11, 3, 18, 30, 0, 0).getTime()
@@ -43,7 +42,10 @@ function pen(animals: Animal[]): Pen {
 describe('reminder time helpers', () => {
   it('formats nearby and distant days', () => {
     expect(formatReminderAt(BASE + 30 * 60 * 1000, BASE)).toBe('今天 19:00')
-    expect(formatReminderAt(tomorrowAt(9, 5, BASE), BASE)).toBe('明天 09:05')
+    const tomorrowMorning = new Date(BASE)
+    tomorrowMorning.setDate(tomorrowMorning.getDate() + 1)
+    tomorrowMorning.setHours(9, 5, 0, 0)
+    expect(formatReminderAt(tomorrowMorning.getTime(), BASE)).toBe('明天 09:05')
     expect(formatReminderAt(BASE + 2 * 86_400_000, BASE)).toBe('后天 18:30')
     expect(formatReminderAt(BASE + 5 * 86_400_000, BASE)).toBe(
       '12月8日 18:30',
@@ -67,19 +69,13 @@ describe('reminder time helpers', () => {
     expect(parseDateTimeLocalValue('2026-12-03T25:00')).toBeNull()
   })
 
-  it('advances to the next occurrence when the time has passed', () => {
-    const evening = nextAt(20, 0, BASE)
-    const eveningDate = new Date(evening)
-    expect(eveningDate.getHours()).toBe(20)
-    expect(eveningDate.getMinutes()).toBe(0)
-    expect(eveningDate.getDate()).toBe(3)
-
-    const late = new Date(2026, 11, 3, 21, 0).getTime()
-    const nextEvening = new Date(nextAt(20, 0, late))
-    expect(nextEvening.getDate()).toBe(4)
-
-    expect(new Date(tomorrowAt(9, 0, BASE)).getDate()).toBe(4)
-    expect(inOneHour(BASE) - BASE).toBe(60 * 60 * 1000)
+  it('computes hour offsets and tomorrow at the same time', () => {
+    expect(inHours(1, BASE) - BASE).toBe(60 * 60 * 1000)
+    expect(inHours(7 * 24, BASE) - BASE).toBe(7 * 24 * 60 * 60 * 1000)
+    const tomorrow = new Date(tomorrowSameTime(BASE))
+    expect(tomorrow.getDate()).toBe(4)
+    expect(tomorrow.getHours()).toBe(18)
+    expect(tomorrow.getMinutes()).toBe(30)
   })
 })
 

@@ -16,11 +16,10 @@ import {
 import { formatWhen } from '../lib/time'
 import {
   formatReminderAt,
-  inOneHour,
-  nextAt,
+  inHours,
   parseDateTimeLocalValue,
   toDateTimeLocalValue,
-  tomorrowAt,
+  tomorrowSameTime,
 } from '../lib/reminder'
 import { toggleTaskAt } from '../lib/markdown'
 import { clamp } from '../lib/random'
@@ -263,7 +262,7 @@ export function AnimalJournal() {
     const base =
       reminderAt !== null && reminderAt > Date.now()
         ? reminderAt
-        : inOneHour()
+        : inHours(1)
     setReminderDraft(toDateTimeLocalValue(base))
     setReminderError(null)
     setReminderOpen(true)
@@ -511,23 +510,23 @@ export function AnimalJournal() {
                   <button
                     type="button"
                     className="reminder-preset"
-                    onClick={() => setReminderPreset(inOneHour())}
+                    onClick={() => setReminderPreset(inHours(6))}
                   >
-                    +1 小时
+                    +6 小时
                   </button>
                   <button
                     type="button"
                     className="reminder-preset"
-                    onClick={() => setReminderPreset(nextAt(20, 0))}
+                    onClick={() => setReminderPreset(tomorrowSameTime())}
                   >
-                    晚上 20:00
+                    明天此时
                   </button>
                   <button
                     type="button"
                     className="reminder-preset"
-                    onClick={() => setReminderPreset(tomorrowAt(9, 0))}
+                    onClick={() => setReminderPreset(inHours(7 * 24))}
                   >
-                    明早 09:00
+                    一周后
                   </button>
                 </div>
                 <input
