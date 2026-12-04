@@ -3072,7 +3072,7 @@ html.reminders-active .hover-tag {
 .reminder-bubble {
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 8px + var(--bubble-lift, 0px));
+  bottom: calc(100% + 8px);
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -3112,54 +3112,8 @@ html.reminders-active .hover-tag {
   transform: translateX(-50%) rotate(45deg);
 }
 
-/* A raised label is tied to its animal by a thin thread instead of a tail
-   that would float in mid-air. */
-.reminder-bubble.has-lift::after {
-  display: none;
-}
-
-.reminder-bubble.has-lift::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  width: 1.5px;
-  height: var(--bubble-lift, 0px);
-  border-radius: 1px;
-  background: linear-gradient(
-    rgba(126, 99, 60, 0.82),
-    rgba(126, 99, 60, 0.32)
-  );
-}
-
-/* With several reminders the bubbles collapse to one-line tags. */
-.reminder-herd.is-multiple .reminder-bubble {
-  padding: 4px 10px;
-  border-radius: 999px;
-}
-
-.reminder-herd.is-multiple .reminder-bubble-kicker,
-.reminder-herd.is-multiple .reminder-bubble-hint {
-  display: none;
-}
-
-.reminder-herd.is-multiple .reminder-bubble strong {
-  max-width: 160px;
-  font-size: 14px;
-}
-
-.reminder-herd.is-multiple .reminder-bubble::after {
-  bottom: -6px;
-  width: 10px;
-  height: 10px;
-}
-
-.reminder-bubble-kicker {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: #8b6c3e;
-}
-
+/* The bubble hangs straight above its beast, like an in-pen tag; several
+   reminders may simply overlap each other. */
 .reminder-bubble strong {
   max-width: 210px;
   overflow: hidden;
@@ -3169,12 +3123,6 @@ html.reminders-active .hover-tag {
   font-size: 17px;
   line-height: 1.2;
   color: #3d2d19;
-}
-
-.reminder-bubble-hint {
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  color: rgba(74, 55, 32, 0.55);
 }
 
 @keyframes reminder-bubble-in {

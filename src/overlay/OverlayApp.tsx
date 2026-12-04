@@ -8,7 +8,6 @@ import {
 import type { ReminderView } from '@shared/protocol'
 import { CowArt, HorseArt } from '../world/AnimalArt'
 import { temperLevelOf } from '../lib/temper'
-import { formatReminderAt } from '../lib/reminder'
 
 type ReminderPhase = 'charging' | 'roaming' | 'leaving'
 
@@ -18,7 +17,6 @@ interface ActiveReminder extends ReminderView {
   fromX: number
   fromY: number
   duration: number
-  bubbleLift: number
   phase: ReminderPhase
 }
 
@@ -226,7 +224,6 @@ export function OverlayApp() {
       if (!incoming.has(key)) suppressedRef.current.delete(key)
     }
 
-    const current = activeRef.current
     const additions = reminders.filter(
       (view) =>
         !liveRef.current.has(view.key) &&
@@ -243,12 +240,6 @@ export function OverlayApp() {
         x: roamer.x,
         y: roamer.y,
       }))
-      const rowCounts = [0, 0, 0]
-      for (const item of current) {
-        rowCounts[
-          Math.min(2, Math.max(0, Math.round(item.bubbleLift / 34)))
-        ] += 1
-      }
       const next: ActiveReminder[] = []
       additions.forEach((view, index) => {
         const landing = pickLanding(cx, cy, radius, occupied)
@@ -267,8 +258,6 @@ export function OverlayApp() {
         const fromY = startY - landing.y
         const distance = Math.hypot(fromX, fromY)
         const duration = clamp(1.5 + distance / 720, 1.9, 3.2)
-        const row = rowCounts.indexOf(Math.min(...rowCounts))
-        rowCounts[row] += 1
         roamersRef.current.set(view.key, {
           x: landing.x,
           y: landing.y,
@@ -287,7 +276,6 @@ export function OverlayApp() {
           fromX,
           fromY,
           duration,
-          bubbleLift: row * 34,
           phase: 'charging',
         })
       })
@@ -503,7 +491,7 @@ export function OverlayApp() {
 
   return (
     <div
-      className={`reminder-herd${active.length > 1 ? ' is-multiple' : ''}`}
+      className="reminder-herd"
       role="region"
       aria-label="到点提醒"
       style={{ '--beast-size': `${size}px` } as CSSProperties}
@@ -570,7 +558,7 @@ export function OverlayApp() {
                   className="reminder-art"
                   role="button"
                   tabIndex={0}
-                  aria-label={`提醒：${item.title || '无题'}，双击赶走`}
+                  aria-label={`提醒：${item.title || '无题'}`}
                   onDoubleClick={(event) => {
                     event.stopPropagation()
                     dismiss(item.key)
@@ -585,25 +573,14 @@ export function OverlayApp() {
                 </div>
               </div>
               <div
-                className={`reminder-bubble${
-                  item.bubbleLift > 0 ? ' has-lift' : ''
-                }`}
-                title={`${item.title || '无题'} · 双击赶走`}
-                style={
-                  {
-                    '--bubble-lift': `${item.bubbleLift}px`,
-                  } as CSSProperties
-                }
+                className="reminder-bubble"
+                title={item.title || '无题'}
                 onDoubleClick={(event) => {
                   event.stopPropagation()
                   dismiss(item.key)
                 }}
               >
-                <span className="reminder-bubble-kicker">
-                  到点啦 · {formatReminderAt(item.at)}
-                </span>
                 <strong title={item.title}>{item.title || '无题'}</strong>
-                <span className="reminder-bubble-hint">双击赶走</span>
               </div>
             </div>
           </div>
