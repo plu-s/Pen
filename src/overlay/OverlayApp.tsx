@@ -470,9 +470,12 @@ export function OverlayApp() {
   // Only the animal and its bubble should capture the cursor. The main
   // process samples the global cursor (forwarded mousemove is unreliable on
   // a non-focusable transparent window) and this stage toggles click-through.
+  // With backgroundThrottling off the page is never marked hidden, and a
+  // hidden window is destroyed instead of shown again (the main process
+  // recreates the stage), so this mirror can never go stale — no
+  // visibilitychange or snapshot-based resets are needed.
   useEffect(() => {
     const update = (point: { x: number; y: number }) => {
-      if (document.visibilityState !== 'visible') return
       const target = document.elementFromPoint(point.x, point.y)
       const next = Boolean(target?.closest('.reminder-art, .reminder-bubble'))
       if (next !== interactiveRef.current) {
@@ -481,30 +484,11 @@ export function OverlayApp() {
       }
     }
     window.penOverlay?.onCursor(update)
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        // The main process resets ignore=true on every show.
-        interactiveRef.current = false
-      } else if (interactiveRef.current) {
-        interactiveRef.current = false
-        window.penOverlay?.setInteractive(false)
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibility)
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility)
       interactiveRef.current = false
       window.penOverlay?.setInteractive(false)
     }
   }, [])
-
-  // A fresh snapshot means the stage may have just been shown; keep the
-  // local click-through mirror in sync with the main process.
-  useEffect(() => {
-    if (!interactiveRef.current) return
-    interactiveRef.current = false
-    window.penOverlay?.setInteractive(false)
-  }, [reminders])
 
   function handleKeyDown(
     event: ReactKeyboardEvent<HTMLDivElement>,

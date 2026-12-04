@@ -253,13 +253,17 @@ function createOverlayWindow(): void {
     overlayReady = true
     sendOverlayState()
   })
-  overlayWindow.on('closed', () => {
+  const win = overlayWindow
+  win.on('closed', () => {
+    // A replaced stage reports 'closed' after its successor took over; it
+    // must not clobber the new window or stop its cursor poll.
+    if (overlayWindow !== win) return
     stopOverlayCursorPoll()
     overlayWindow = null
     overlayReady = false
   })
-  overlayWindow.on('show', startOverlayCursorPoll)
-  overlayWindow.on('hide', stopOverlayCursorPoll)
+  win.on('show', startOverlayCursorPoll)
+  win.on('hide', stopOverlayCursorPoll)
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) {
@@ -315,11 +319,27 @@ function positionOverlayWindow(win: BrowserWindow): void {
   })
 }
 
+/**
+ * A hidden stage is never shown again. On Windows an Electron window that
+ * goes through hide() + showInactive() keeps processing hover and the
+ * click-through toggle, but mouse clicks stop reaching its renderer, so
+ * double-click dismissals silently die. Every hidden->shown transition
+ * therefore replaces the window: a fresh window has a working input
+ * pipeline, and its reloaded page also starts with the renderer's
+ * interactive mirror in sync with the main process.
+ */
 function showOverlayWindow(): void {
+  const stale = overlayWindow
+  if (stale && !stale.isDestroyed() && !stale.isVisible()) {
+    // Detach before destroy so the late 'closed' event finds the stale
+    // window already forgotten.
+    overlayWindow = null
+    overlayReady = false
+    stale.destroy()
+  }
   if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
   const win = overlayWindow
   if (!win) return
-  if (win.isVisible()) return
   positionOverlayWindow(win)
   win.setAlwaysOnTop(true, 'floating')
   win.setIgnoreMouseEvents(true)
@@ -347,7 +367,8 @@ function applyReminderState(list: ReminderView[]): void {
     return
   }
 
-  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
+  // showOverlayWindow() creates (or replaces) the stage itself; creating it
+  // here first would hand showOverlayWindow a fresh hidden window to destroy.
   showOverlayWindow()
   sendOverlayState()
 }
