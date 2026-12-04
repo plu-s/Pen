@@ -61,7 +61,7 @@ const STEPS: GuideStep[] = [
     key: 'setReminder',
     label: '设提醒',
     instruction: '在档案里点小铃铛，设个提醒',
-    detail: '选个时间按「设好」；到点后它会淡入并出现在屏幕上走动，双击就能赶走。',
+    detail: '选个时间按「设好」；到点后它会淡入并出现在屏幕上走动，双击可在屏幕上直接打开档案。',
   },
   {
     key: 'temper',
@@ -78,8 +78,9 @@ const STEPS: GuideStep[] = [
   {
     key: 'grazing',
     label: '放养',
-    instruction: '单击圈牌，选「放出去吃草」',
-    detail: '整圈牛马会散落到屏幕上吃草；双击它们会受惊跑开，再点圈牌可「赶回牛马圈」。',
+    instruction: '按住牛马，把它拖出窗口',
+    detail:
+      '拖到应用窗口外的桌面上就放养了；想收回时，把屏幕上的它再拖出屏幕边缘。',
   },
 ]
 
@@ -133,7 +134,9 @@ export function OnboardingGuide() {
   const journalAnimalId = useFieldStore((state) => state.journalAnimalId)
   const editingPenId = useFieldStore((state) => state.editingPenId)
   const draftPenId = useFieldStore((state) => state.draftPenId)
-  const grazingPenIds = useFieldStore((state) => state.grazingPenIds)
+  const grazingAnimalIds = useFieldStore(
+    (state) => state.grazingAnimalIds,
+  )
   const onboardingDone = useSyncExternalStore(
     subscribeSettings,
     () => getSettings().onboardingDone,
@@ -170,7 +173,7 @@ export function OnboardingGuide() {
       mark('setReminder')
     }
     if (animals.some(isAnimalDone)) mark('progress')
-    if (grazingPenIds.length > 0) mark('grazing')
+    if (grazingAnimalIds.length > 0) mark('grazing')
 
     let temperChanged = false
     const next = new Map<string, number>()
@@ -183,7 +186,7 @@ export function OnboardingGuide() {
     }
     previousTemperRef.current = next
     if (temperChanged) mark('temper')
-  }, [pens, focusedPenId, journalAnimalId, draftPenId, grazingPenIds, mark])
+  }, [pens, focusedPenId, journalAnimalId, draftPenId, grazingAnimalIds, mark])
 
   const currentStep =
     STEPS.find((step) => !completed[step.key]) ?? null
@@ -202,7 +205,8 @@ export function OnboardingGuide() {
     currentStep?.key === 'viewJournal' ||
     currentStep?.key === 'setReminder' ||
     currentStep?.key === 'temper' ||
-    currentStep?.key === 'progress'
+    currentStep?.key === 'progress' ||
+    currentStep?.key === 'grazing'
   const animalMissing = needsAnimal && !guideAnimal
 
   useEffect(() => {
@@ -250,18 +254,10 @@ export function OnboardingGuide() {
           : '.pen-add-animal'
     }
     if (currentStep.key === 'grazing') {
-      // Opening the pen menu happens on the sign. Prefer a pen that actually
-      // has a herd, and stay on the focused pen when it can be released.
-      const pen =
-        committedPens.find(
-          (item) => item.id === focusedPenId && item.animals.length > 0,
-        ) ??
-        committedPens.find((item) => item.animals.length > 0) ??
-        committedPens.find((item) => item.id === focusedPenId) ??
-        committedPens[0]
-      return pen
-        ? `[data-sign-pen-id="${CSS.escape(pen.id)}"]`
-        : '.rancher-hit'
+      // The release gesture starts on an animal: drag it out of the window.
+      return guideAnimal
+        ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
+        : '.pen-add-animal'
     }
     return guideAnimal
       ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
@@ -349,7 +345,7 @@ export function OnboardingGuide() {
   const detail = namingPen
     ? '回车落名；没有名字就不会建圈。'
     : noHerdToRelease
-      ? '放养需要至少一头牛马；添好并起名后，再点圈牌选「放出去吃草」。'
+      ? '放养需要至少一头牛马；添好并起名后，再把它拖出窗口。'
       : animalMissing
         ? '记得在档案里起个名字，它才会留下。'
         : currentStep?.detail ?? ''

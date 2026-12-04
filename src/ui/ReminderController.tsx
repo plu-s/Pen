@@ -20,7 +20,10 @@ const SCAN_MS = 1000
  */
 export function ReminderController() {
   const pens = useFieldStore((state) => state.pens)
-  const grazingPenIds = useFieldStore((state) => state.grazingPenIds)
+  const grazingAnimalIds = useFieldStore(
+    (state) => state.grazingAnimalIds,
+  )
+  const grazingSpawns = useFieldStore((state) => state.grazingSpawns)
   const setAnimalReminder = useFieldStore((state) => state.setAnimalReminder)
   const [views, setViews] = useState<ReminderView[]>([])
   const signatureRef = useRef('')
@@ -40,9 +43,9 @@ export function ReminderController() {
       () => false,
       skip,
     )
-    // The on-screen herd: due reminders first, then the animals of every
-    // released pen. One animal is always one beast — a due reminder simply
-    // takes over its grazing beast instead of spawning a second copy.
+    // The on-screen herd: due reminders first, then the individually
+    // released animals. One animal is always one beast — a due reminder
+    // simply takes over its grazing beast instead of spawning a second copy.
     // Reminders always get a slot; grazing animals only fill what is left of
     // the shared stage limit, so the pasture only hides what the overlay can
     // actually draw.
@@ -65,17 +68,20 @@ export function ReminderController() {
           isAnimalDone(entry.animal) || entry.animal.title.trim() === '',
       })
     }
+    const released = new Set(state.grazingAnimalIds)
     grazing: for (const pen of pens) {
-      if (!state.grazingPenIds.includes(pen.id)) continue
       for (const animal of pen.animals) {
+        if (!released.has(animal.id)) continue
         if (next.length >= OVERLAY_MAX_BEASTS) break grazing
         if (skip?.has(animal.id) || seen.has(animal.id)) continue
         seen.add(animal.id)
+        const spawn = state.grazingSpawns[animal.id]
         next.push({
           key: animal.id,
           penId: pen.id,
           animalId: animal.id,
-          // A grazing beast carries no reminder time and is never dismissed.
+          // A grazing beast carries no reminder time and is never dismissed
+          // by a bubble double-click; dragging it off-screen calls it home.
           at: 0,
           title: animal.title,
           kind: animal.kind,
@@ -83,6 +89,7 @@ export function ReminderController() {
           temper: isAnimalDone(animal) ? 0 : animal.temper,
           grazing: true,
           mute: isAnimalDone(animal) || animal.title.trim() === '',
+          ...(spawn ? { spawn: { x: spawn.x, y: spawn.y } } : {}),
         })
       }
     }
@@ -125,17 +132,21 @@ export function ReminderController() {
   // A clear, retime, release or homecoming is reflected immediately.
   useEffect(() => {
     sync()
-  }, [pens, grazingPenIds, sync])
+  }, [pens, grazingAnimalIds, grazingSpawns, sync])
 
   useEffect(() => {
-    desktopApi?.onReminderDismissed((dismissal) => {
-      const found = findAnimal(
-        useFieldStore.getState().pens,
-        dismissal.animalId,
-      )
-      if (!found || found.animal.reminderAt !== dismissal.at) return
-      setAnimalReminder(found.pen.id, found.animal.id, null)
+    const unsubscribe = desktopApi?.onOverlayRemoved((removal) => {
+      const state = useFieldStore.getState()
+      const found = findAnimal(state.pens, removal.animalId)
+      if (!found) return
+      // Dragging a due reminder off-screen acknowledges it; a released beast
+      // is called home. Either way it leaves the stage for good.
+      if (!removal.grazing && found.animal.reminderAt === removal.at) {
+        setAnimalReminder(found.pen.id, found.animal.id, null)
+      }
+      state.recallAnimal(found.animal.id)
     })
+    return unsubscribe
   }, [setAnimalReminder])
 
   // The pasture animal steps out of the pen while it is on the screen

@@ -1,9 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
+  type ArchiveEditRequest,
+  type ArchiveOpenRequest,
+  type ArchiveStatePayload,
   type BootstrapPayload,
+  type DragPreviewUpdate,
+  type OverlayRemoval,
   type PenDesktopApi,
-  type ReminderDismissal,
   type ReminderView,
   type SaveResult,
 } from '@shared/protocol'
@@ -12,6 +16,63 @@ import type { RanchDocument } from '@shared/ranch'
 const bootstrap = ipcRenderer.sendSync(
   IPC_CHANNELS.bootstrap,
 ) as BootstrapPayload
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readAnimalId(value: unknown): string | null {
+  if (!isRecord(value)) return null
+  return typeof value.animalId === 'string' && value.animalId.length > 0
+    ? value.animalId
+    : null
+}
+
+function readRemoval(value: unknown): OverlayRemoval | null {
+  if (!isRecord(value)) return null
+  if (
+    typeof value.penId !== 'string' ||
+    typeof value.animalId !== 'string' ||
+    typeof value.at !== 'number' ||
+    !Number.isFinite(value.at) ||
+    typeof value.grazing !== 'boolean'
+  ) {
+    return null
+  }
+  return {
+    penId: value.penId,
+    animalId: value.animalId,
+    at: Math.round(value.at),
+    grazing: value.grazing,
+  }
+}
+
+function readEditRequest(value: unknown): ArchiveEditRequest | null {
+  if (!isRecord(value)) return null
+  const animalId = readAnimalId(value)
+  if (!animalId || !isRecord(value.patch)) return null
+  const patch: ArchiveEditRequest['patch'] = {}
+  const source = value.patch
+  if ('title' in source) {
+    if (typeof source.title !== 'string') return null
+    patch.title = source.title
+  }
+  if ('notes' in source) {
+    if (typeof source.notes !== 'string') return null
+    patch.notes = source.notes
+  }
+  if ('reminderAt' in source) {
+    if (
+      source.reminderAt !== null &&
+      (typeof source.reminderAt !== 'number' ||
+        !Number.isFinite(source.reminderAt))
+    ) {
+      return null
+    }
+    patch.reminderAt = source.reminderAt
+  }
+  return { animalId, patch }
+}
 
 const api: PenDesktopApi = {
   bootstrap,
@@ -24,26 +85,52 @@ const api: PenDesktopApi = {
   setReminders(reminders: ReminderView[]): void {
     ipcRenderer.send(IPC_CHANNELS.reminderState, reminders)
   },
-  onReminderDismissed(
-    listener: (dismissal: ReminderDismissal) => void,
-  ): void {
-    ipcRenderer.on(IPC_CHANNELS.reminderDismissed, (_event, value) => {
-      if (!value || typeof value !== 'object') return
-      const dismissal = value as Partial<ReminderDismissal>
-      if (
-        typeof dismissal.penId !== 'string' ||
-        typeof dismissal.animalId !== 'string' ||
-        typeof dismissal.at !== 'number' ||
-        !Number.isFinite(dismissal.at)
-      ) {
-        return
-      }
-      listener({
-        penId: dismissal.penId,
-        animalId: dismissal.animalId,
-        at: dismissal.at,
-      })
-    })
+  onOverlayRemoved(listener: (removal: OverlayRemoval) => void): () => void {
+    const handler = (_event: unknown, value: unknown) => {
+      const removal = readRemoval(value)
+      if (removal) listener(removal)
+    }
+    ipcRenderer.on(IPC_CHANNELS.overlayRemoved, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.overlayRemoved, handler)
+    }
+  },
+  onArchiveOpened(
+    listener: (request: ArchiveOpenRequest) => void,
+  ): () => void {
+    const handler = (_event: unknown, value: unknown) => {
+      const animalId = readAnimalId(value)
+      if (animalId) listener({ animalId })
+    }
+    ipcRenderer.on(IPC_CHANNELS.archiveOpened, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.archiveOpened, handler)
+    }
+  },
+  onArchiveClosed(listener: () => void): () => void {
+    const handler = () => listener()
+    ipcRenderer.on(IPC_CHANNELS.archiveClosed, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.archiveClosed, handler)
+    }
+  },
+  onArchiveEditRequest(
+    listener: (request: ArchiveEditRequest) => void,
+  ): () => void {
+    const handler = (_event: unknown, value: unknown) => {
+      const request = readEditRequest(value)
+      if (request) listener(request)
+    }
+    ipcRenderer.on(IPC_CHANNELS.archiveEditRequest, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.archiveEditRequest, handler)
+    }
+  },
+  setArchive(state: ArchiveStatePayload): void {
+    ipcRenderer.send(IPC_CHANNELS.archiveState, state)
+  },
+  setDragPreview(update: DragPreviewUpdate): void {
+    ipcRenderer.send(IPC_CHANNELS.dragPreview, update)
   },
 }
 

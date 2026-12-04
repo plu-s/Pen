@@ -36,6 +36,11 @@ function isAnimalOnScreen(id: string): boolean {
     `[data-animal-id="${id}"] .animal-hit`,
   )
   if (!element) return false
+  // A beast out on the screen stage is hidden in the pasture; its floating
+  // name must not linger above an empty spot.
+  if (element.closest('.animal')?.classList.contains('is-reminding')) {
+    return false
+  }
   const rect = element.getBoundingClientRect()
   return (
     rect.bottom > 0 &&
@@ -86,6 +91,12 @@ function SpeechBubble({ bubble }: { bubble: Bubble }) {
         )
       }
       if (!element) {
+        tag.style.visibility = 'hidden'
+        return
+      }
+      if (
+        element.closest('.animal')?.classList.contains('is-reminding')
+      ) {
         tag.style.visibility = 'hidden'
         return
       }

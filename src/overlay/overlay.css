@@ -15,3 +15,70 @@ body {
 #root {
   pointer-events: none;
 }
+
+/* ---------- On-screen archive ---------- */
+
+/* A paper page floating directly on the desktop. While it is open the wrapper
+   captures the whole screen: a click outside the paper dismisses it, exactly
+   like Escape, and nothing behind it is activated by that click. */
+.journal-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.journal-screen .journal {
+  width: min(780px, calc(100vw - 56px));
+  max-height: calc(100vh - 56px);
+  pointer-events: auto;
+  animation: journal-on-screen-in 260ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+@keyframes journal-on-screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.975) rotate(-0.4deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(-0.35deg);
+  }
+}
+
+.journal-screen .journal-screen-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  width: auto;
+  min-width: 260px;
+  min-height: 120px;
+  padding: 26px 32px;
+  color: #5c4a2f;
+  font-family: var(--hand);
+  font-size: 17px;
+}
+
+.journal-screen-notice p {
+  margin: 0;
+}
+
+.journal-screen-notice .journal-close {
+  width: auto;
+  padding: 4px 12px;
+  border-radius: 3px;
+  font-size: 14px;
+}
+
+/* While the paper is open the herd is paused and cannot be grabbed behind it;
+   the stage's hover code only arms clicks over the paper itself. */
+.reminder-herd.is-journal-open .reminder-art .animal-art,
+.reminder-herd.is-journal-open .reminder-bubble {
+  pointer-events: none;
+}

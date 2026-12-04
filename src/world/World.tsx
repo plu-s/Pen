@@ -398,6 +398,7 @@ export function World() {
     if (!world) return
     const { w, h } = sizeRef.current
     const camera = cameraRef.current
+    cameraMotion.zoom = camera.zoom
     world.style.transform = `translate3d(${w / 2 - camera.x * camera.zoom}px, ${
       h / 2 - camera.y * camera.zoom
     }px, 0) scale(${camera.zoom})`

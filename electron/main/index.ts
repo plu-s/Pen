@@ -12,8 +12,13 @@ import { extname, join, normalize, sep } from 'node:path'
 import {
   IPC_CHANNELS,
   OVERLAY_MAX_BEASTS,
+  type AnimalArchive,
+  type AnimalArchivePatch,
+  type ArchiveStatePayload,
   type BootstrapPayload,
-  type ReminderDismissal,
+  type DragPreviewBeast,
+  type DragPreviewUpdate,
+  type OverlayRemoval,
   type ReminderView,
 } from '@shared/protocol'
 import type { RanchDocument } from '@shared/ranch'
@@ -74,6 +79,10 @@ let bootstrap: BootstrapPayload
 let overlayReady = false
 let currentReminders: ReminderView[] = []
 let overlayHideTimer: NodeJS.Timeout | null = null
+/** The animal whose archive is currently open on the overlay, if any. */
+let archiveOpenId: string | null = null
+/** The beast currently carried out of the app window, if any. */
+let dragPreview: DragPreviewBeast | null = null
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -174,7 +183,7 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
     }
     if (seen.has(item.key)) continue
     seen.add(item.key)
-    views.push({
+    const view: ReminderView = {
       key: item.key,
       penId: item.penId,
       animalId: item.animalId,
@@ -185,7 +194,19 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
       temper: Math.max(0, Math.min(1, item.temper)),
       grazing: item.grazing === true,
       mute: item.mute === true,
-    })
+    }
+    if (item.spawn && typeof item.spawn === 'object') {
+      const spawn = item.spawn as Record<string, unknown>
+      if (
+        typeof spawn.x === 'number' &&
+        Number.isFinite(spawn.x) &&
+        typeof spawn.y === 'number' &&
+        Number.isFinite(spawn.y)
+      ) {
+        view.spawn = { x: spawn.x, y: spawn.y }
+      }
+    }
+    views.push(view)
   }
 
   // Due reminders always occupy a slot; grazing animals only fill what is
@@ -200,14 +221,15 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
   return list
 }
 
-function sanitizeDismissal(value: unknown): ReminderDismissal | null {
+function sanitizeRemoval(value: unknown): OverlayRemoval | null {
   if (!value || typeof value !== 'object') return null
   const item = value as Record<string, unknown>
   if (
     typeof item.penId !== 'string' ||
     typeof item.animalId !== 'string' ||
     typeof item.at !== 'number' ||
-    !Number.isFinite(item.at)
+    !Number.isFinite(item.at) ||
+    typeof item.grazing !== 'boolean'
   ) {
     return null
   }
@@ -215,19 +237,167 @@ function sanitizeDismissal(value: unknown): ReminderDismissal | null {
     penId: item.penId,
     animalId: item.animalId,
     at: Math.round(item.at),
+    grazing: item.grazing,
+  }
+}
+
+function readAnimalId(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  if (
+    typeof item.animalId !== 'string' ||
+    item.animalId.length === 0 ||
+    item.animalId.length > 200
+  ) {
+    return null
+  }
+  return item.animalId
+}
+
+function sanitizeArchivePatch(value: unknown): AnimalArchivePatch | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const source = value as Record<string, unknown>
+  const patch: AnimalArchivePatch = {}
+  let any = false
+  if ('title' in source) {
+    if (typeof source.title !== 'string') return null
+    patch.title = source.title.slice(0, 200)
+    any = true
+  }
+  if ('notes' in source) {
+    if (typeof source.notes !== 'string') return null
+    patch.notes = source.notes.slice(0, 5000)
+    any = true
+  }
+  if ('reminderAt' in source) {
+    const at = source.reminderAt
+    if (
+      at !== null &&
+      (typeof at !== 'number' ||
+        !Number.isFinite(at) ||
+        at <= 0 ||
+        at > 253_402_300_799_000)
+    ) {
+      return null
+    }
+    patch.reminderAt = at === null ? null : Math.round(at)
+    any = true
+  }
+  return any ? patch : null
+}
+
+function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  if (typeof item.animalId !== 'string' || item.animalId.length === 0) {
+    return null
+  }
+  if (item.archive === null) {
+    return { animalId: item.animalId, archive: null }
+  }
+  if (!item.archive || typeof item.archive !== 'object') return null
+  const raw = item.archive as Record<string, unknown>
+  if (
+    raw.animalId !== item.animalId ||
+    typeof raw.animalId !== 'string' ||
+    typeof raw.penId !== 'string' ||
+    typeof raw.penName !== 'string' ||
+    typeof raw.title !== 'string' ||
+    typeof raw.notes !== 'string' ||
+    (raw.kind !== 'cow' && raw.kind !== 'horse') ||
+    typeof raw.seed !== 'number' ||
+    !Number.isFinite(raw.seed) ||
+    (raw.reminderAt !== null &&
+      (typeof raw.reminderAt !== 'number' ||
+        !Number.isFinite(raw.reminderAt))) ||
+    typeof raw.scale !== 'number' ||
+    !Number.isFinite(raw.scale) ||
+    typeof raw.temper !== 'number' ||
+    !Number.isFinite(raw.temper) ||
+    typeof raw.createdAt !== 'number' ||
+    !Number.isFinite(raw.createdAt) ||
+    typeof raw.updatedAt !== 'number' ||
+    !Number.isFinite(raw.updatedAt) ||
+    typeof raw.done !== 'boolean' ||
+    typeof raw.draft !== 'boolean'
+  ) {
+    return null
+  }
+  const archive: AnimalArchive = {
+    animalId: raw.animalId,
+    penId: raw.penId,
+    penName: raw.penName.slice(0, 200),
+    title: raw.title.slice(0, 200),
+    notes: raw.notes.slice(0, 5000),
+    kind: raw.kind,
+    seed: raw.seed,
+    reminderAt:
+      raw.reminderAt === null ? null : Math.round(raw.reminderAt),
+    scale: raw.scale,
+    temper: Math.max(0, Math.min(1, raw.temper)),
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+    done: raw.done,
+    draft: raw.draft,
+  }
+  return { animalId: item.animalId, archive }
+}
+
+function sanitizeDragPreview(value: unknown): DragPreviewUpdate | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  if (item.active === false) return { active: false }
+  if (item.active !== true) return null
+  if (
+    typeof item.animalId !== 'string' ||
+    item.animalId.length === 0 ||
+    item.animalId.length > 200 ||
+    (item.kind !== 'cow' && item.kind !== 'horse') ||
+    typeof item.seed !== 'number' ||
+    !Number.isFinite(item.seed) ||
+    typeof item.temper !== 'number' ||
+    !Number.isFinite(item.temper) ||
+    typeof item.done !== 'boolean' ||
+    typeof item.width !== 'number' ||
+    !Number.isFinite(item.width) ||
+    typeof item.height !== 'number' ||
+    !Number.isFinite(item.height) ||
+    (item.facing !== 1 && item.facing !== -1) ||
+    typeof item.x !== 'number' ||
+    !Number.isFinite(item.x) ||
+    typeof item.y !== 'number' ||
+    !Number.isFinite(item.y) ||
+    typeof item.outside !== 'boolean'
+  ) {
+    return null
+  }
+  return {
+    active: true,
+    animalId: item.animalId,
+    kind: item.kind,
+    seed: item.seed,
+    temper: Math.max(0, Math.min(1, item.temper)),
+    done: item.done,
+    width: Math.max(16, Math.min(2000, item.width)),
+    height: Math.max(12, Math.min(1600, item.height)),
+    facing: item.facing,
+    x: item.x,
+    y: item.y,
+    outside: item.outside,
   }
 }
 
 /**
- * A transparent, always-on-top stage. It is deliberately not focusable and
- * is shown with showInactive(), so reminders never bring the pasture window
- * forward or steal the keyboard from whatever the user is doing.
+ * A transparent, always-on-top stage. It starts non-focusable and is shown
+ * with showInactive(), so reminders never bring the pasture window forward or
+ * steal the keyboard. Opening an animal's archive on the stage is the one
+ * exception: that session temporarily makes the window focusable so the
+ * paper can be edited in place.
  *
  * The stage is single-use per show cycle: it is created on demand, shown only
  * once its page has finished loading, and destroyed after the last beast has
- * faded. A hidden window is therefore either still loading or already gone —
- * never a hide() + showInactive() transition, which on Windows would stop
- * mouse clicks from reaching the renderer.
+ * faded and no archive is open. A hidden window is therefore either still
+ * loading or already gone — never a hide() + showInactive() transition, which
+ * on Windows would stop mouse clicks from reaching the renderer.
  */
 function createOverlayWindow(): void {
   if (overlayWindow && !overlayWindow.isDestroyed()) return
@@ -277,26 +447,34 @@ function createOverlayWindow(): void {
     overlayReady = false
     // A page (re)load starts with its click-through mirror reset; make the
     // main process match so a reload can never leave the stage capturing
-    // clicks meant for the desktop.
+    // clicks meant for the desktop. Any on-screen archive died with the page.
+    resetOverlayArchive()
+    win.setFocusable(false)
     win.setIgnoreMouseEvents(true, { forward: true })
   })
   win.webContents.on('did-finish-load', () => {
     if (overlayWindow !== win) return
     overlayReady = true
     sendOverlayState()
-    if (currentReminders.length === 0 || win.isDestroyed()) return
+    sendOverlayDragPreview()
+    const previewOutside = dragPreview?.outside === true
+    if (currentReminders.length === 0 && !previewOutside) return
     if (win.isVisible()) {
       win.setIgnoreMouseEvents(true, { forward: true })
       return
     }
     // Never flash an empty stage while the page is still loading: present it
-    // only once it can actually draw the reminder set.
+    // only once it can actually draw the reminder set or the carried beast.
     presentOverlayWindow(win)
   })
   win.on('closed', () => {
     if (overlayWindow !== win) return
     overlayWindow = null
     overlayReady = false
+    if (archiveOpenId !== null) {
+      archiveOpenId = null
+      sendToMain(IPC_CHANNELS.archiveClosed)
+    }
   })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -342,12 +520,46 @@ function presentOverlayWindow(win: BrowserWindow): void {
   win.showInactive()
 }
 
+/** Send to the pasture renderer only while it can still receive messages. */
+function sendToMain(channel: string, ...args: unknown[]): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+  win.webContents.send(channel, ...args)
+}
+
+/** Forget the open archive and tell the pasture renderer. */
+function resetOverlayArchive(): void {
+  if (archiveOpenId === null) return
+  archiveOpenId = null
+  sendToMain(IPC_CHANNELS.archiveClosed)
+}
+
 /** End a show cycle; hidden stages are never reused. */
 function destroyOverlayWindow(): void {
   const win = overlayWindow
   overlayWindow = null
   overlayReady = false
+  resetOverlayArchive()
   if (win && !win.isDestroyed()) win.destroy()
+}
+
+/** Give the stage a moment to fade the last beast, then end the cycle. */
+function scheduleOverlayTeardown(): void {
+  if (overlayHideTimer) {
+    clearTimeout(overlayHideTimer)
+    overlayHideTimer = null
+  }
+  overlayHideTimer = setTimeout(() => {
+    overlayHideTimer = null
+    if (
+      currentReminders.length > 0 ||
+      archiveOpenId !== null ||
+      dragPreview !== null
+    ) {
+      return
+    }
+    destroyOverlayWindow()
+  }, 320)
 }
 
 function showOverlayWindow(): void {
@@ -362,6 +574,82 @@ function showOverlayWindow(): void {
   presentOverlayWindow(win)
 }
 
+/**
+ * Open an animal's archive on the stage. This never touches the pasture
+ * window: the paper is rendered by the overlay itself, directly on screen.
+ */
+function openOverlayArchive(animalId: string): void {
+  const win = overlayWindow
+  if (!win || win.isDestroyed() || !overlayReady) return
+  if (overlayHideTimer) {
+    clearTimeout(overlayHideTimer)
+    overlayHideTimer = null
+  }
+  archiveOpenId = animalId
+  win.setFocusable(true)
+  if (!win.isVisible()) presentOverlayWindow(win)
+  win.focus()
+  sendToMain(IPC_CHANNELS.archiveOpened, { animalId })
+}
+
+function closeOverlayArchive(): void {
+  if (archiveOpenId === null) return
+  resetOverlayArchive()
+  const win = overlayWindow
+  if (win && !win.isDestroyed()) {
+    // Return to the passive stage: click-through and not focusable, so the
+    // desktop gets its keyboard and clicks back.
+    win.blur()
+    win.setFocusable(false)
+    win.setIgnoreMouseEvents(true, { forward: true })
+  }
+  if (currentReminders.length === 0 && dragPreview === null) {
+    scheduleOverlayTeardown()
+  }
+}
+
+function sendOverlayDragPreview(): void {
+  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
+  overlayWindow.webContents.send(
+    IPC_CHANNELS.overlayDragPreview,
+    dragPreview ?? { active: false },
+  )
+}
+
+/**
+ * Keep a carried beast visible after it leaves the app window: warm the
+ * overlay at drag start, then show it and stream the beast while the pointer
+ * is outside. The overlay never takes focus, so the drag keeps going.
+ */
+function applyDragPreview(update: DragPreviewUpdate): void {
+  if (!update.active) {
+    dragPreview = null
+    sendOverlayDragPreview()
+    if (currentReminders.length === 0 && archiveOpenId === null) {
+      scheduleOverlayTeardown()
+    }
+    return
+  }
+  dragPreview = update
+  if (overlayHideTimer) {
+    clearTimeout(overlayHideTimer)
+    overlayHideTimer = null
+  }
+  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
+  if (overlayReady) {
+    sendOverlayDragPreview()
+    if (update.outside) showOverlayWindow()
+  }
+}
+
+function sendOverlayArchiveState(state: ArchiveStatePayload): void {
+  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
+  overlayWindow.webContents.send(
+    IPC_CHANNELS.overlayArchiveState,
+    state,
+  )
+}
+
 function applyReminderState(list: ReminderView[]): void {
   currentReminders = list
   if (overlayHideTimer) {
@@ -371,12 +659,10 @@ function applyReminderState(list: ReminderView[]): void {
 
   if (list.length === 0) {
     sendOverlayState()
-    // Give the overlay a moment to fade the last animal, then end the cycle.
-    overlayHideTimer = setTimeout(() => {
-      overlayHideTimer = null
-      if (currentReminders.length > 0) return
-      destroyOverlayWindow()
-    }, 320)
+    // An open archive or a carried beast outlives the herd; the stage is
+    // torn down when they finish (or when another snapshot arrives).
+    if (archiveOpenId !== null || dragPreview !== null) return
+    scheduleOverlayTeardown()
     return
   }
 
@@ -420,11 +706,11 @@ function registerIpc(): void {
     applyReminderState(sanitizeReminderList(value))
   })
 
-  ipcMain.on(IPC_CHANNELS.overlayDismiss, (event, value: unknown) => {
+  ipcMain.on(IPC_CHANNELS.overlayRemoval, (event, value: unknown) => {
     if (event.sender !== overlayWindow?.webContents) return
-    const dismissal = sanitizeDismissal(value)
-    if (!dismissal) return
-    mainWindow?.webContents.send(IPC_CHANNELS.reminderDismissed, dismissal)
+    const removal = sanitizeRemoval(value)
+    if (!removal) return
+    sendToMain(IPC_CHANNELS.overlayRemoved, removal)
   })
 
   ipcMain.on(IPC_CHANNELS.overlayInteractive, (event, value: unknown) => {
@@ -433,6 +719,53 @@ function registerIpc(): void {
     if (!win || win.isDestroyed()) return
     win.setIgnoreMouseEvents(value !== true, { forward: true })
   })
+
+  ipcMain.on(IPC_CHANNELS.overlayArchiveOpen, (event, value: unknown) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    const animalId = readAnimalId(value)
+    if (!animalId) return
+    openOverlayArchive(animalId)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayArchiveClose, (event) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    closeOverlayArchive()
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayArchiveEdit, (event, value: unknown) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    if (archiveOpenId === null) return
+    const request = readArchiveEdit(value)
+    if (!request || request.animalId !== archiveOpenId) return
+    sendToMain(IPC_CHANNELS.archiveEditRequest, request)
+  })
+
+  ipcMain.on(IPC_CHANNELS.archiveState, (event, value: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return
+    if (archiveOpenId === null) return
+    const state = sanitizeArchiveState(value)
+    if (!state || state.animalId !== archiveOpenId) return
+    sendOverlayArchiveState(state)
+  })
+
+  ipcMain.on(IPC_CHANNELS.dragPreview, (event, value: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return
+    const update = sanitizeDragPreview(value)
+    if (!update) return
+    applyDragPreview(update)
+  })
+}
+
+function readArchiveEdit(value: unknown): {
+  animalId: string
+  patch: AnimalArchivePatch
+} | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  const animalId = readAnimalId(value)
+  if (!animalId) return null
+  const patch = sanitizeArchivePatch(item.patch)
+  return patch ? { animalId, patch } : null
 }
 
 /** Height of the native caption buttons overlaid on the pasture. */

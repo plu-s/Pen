@@ -50,14 +50,29 @@ export interface FieldStore {
   searchOpen: boolean
   rancherMenu: boolean
   notice: { id: number; message: string } | null
-  /** Pens whose whole herd is out grazing the screen. Never persisted. */
-  grazingPenIds: string[]
+  /**
+   * Animals released to graze the screen, by id. This is a purely on-screen
+   * herd: it is never persisted, and an animal can be released and called
+   * back individually.
+   */
+  grazingAnimalIds: string[]
+  /** Screen coordinates where each released animal was dropped. */
+  grazingSpawns: Record<string, { x: number; y: number }>
 
   createPen: (x: number, y: number) => void
   renamePen: (id: string, name: string) => void
   expandPen: (id: string) => void
-  /** Release a pen's herd onto the screen, or herd it back home. */
-  togglePenGrazing: (id: string) => void
+  /**
+   * Put one animal out on the screen at the given screen coordinates.
+   * Returns false when the animal cannot be released (draft/unknown).
+   */
+  releaseAnimal: (
+    penId: string,
+    animalId: string,
+    spawn: { x: number; y: number } | null,
+  ) => boolean
+  /** Call one animal back from the screen into its pen. */
+  recallAnimal: (animalId: string) => void
   addAnimal: (penId: string) => void
   requestAddAnimal: (penId: string) => void
   updateAnimal: (
@@ -142,6 +157,33 @@ function pensContainAnimal(pens: Pen[], animalId: string): boolean {
   )
 }
 
+/**
+ * Drop the on-screen grazing state of animals that no longer exist (their
+ * pen was removed or they were deleted). Released state is transient and
+ * lives alongside the persisted pens, so it must be pruned with them.
+ */
+function retainGrazing(
+  pens: Pen[],
+  ids: string[],
+  spawns: Record<string, { x: number; y: number }>,
+): {
+  grazingAnimalIds: string[]
+  grazingSpawns: Record<string, { x: number; y: number }>
+} {
+  const grazingAnimalIds = ids.filter((id) =>
+    pensContainAnimal(pens, id),
+  )
+  if (grazingAnimalIds.length === ids.length) {
+    return { grazingAnimalIds, grazingSpawns: spawns }
+  }
+  const nextSpawns: Record<string, { x: number; y: number }> = {}
+  for (const id of grazingAnimalIds) {
+    const spawn = spawns[id]
+    if (spawn) nextSpawns[id] = spawn
+  }
+  return { grazingAnimalIds, grazingSpawns: nextSpawns }
+}
+
 let noticeSeq = 0
 
 export const useFieldStore = create<FieldStore>()((set, get) => ({
@@ -157,7 +199,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
   searchOpen: false,
   rancherMenu: false,
   notice: null,
-  grazingPenIds: [],
+  grazingAnimalIds: [],
+  grazingSpawns: {},
 
       createPen: (x, y) => {
         const radius = DEFAULT_PEN_RADIUS
@@ -262,20 +305,44 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
         playCue('creak')
       },
 
-      togglePenGrazing: (id) => {
-        const { pens, grazingPenIds, draftPenId } = get()
-        const pen = pens.find((item) => item.id === id)
-        if (!pen || id === draftPenId) return
-        const isOut = grazingPenIds.includes(id)
-        // An empty pen has no herd to put out on the screen.
-        if (!isOut && pen.animals.length === 0) return
+      releaseAnimal: (penId, animalId, spawn) => {
+        const state = get()
+        if (
+          penId === state.draftPenId ||
+          animalId === state.draftAnimalId
+        ) {
+          return false
+        }
+        const pen = state.pens.find((item) => item.id === penId)
+        if (!pen?.animals.some((item) => item.id === animalId)) return false
+        if (state.grazingAnimalIds.includes(animalId)) return false
+        const spawns = { ...state.grazingSpawns }
+        if (spawn) spawns[animalId] = { ...spawn }
+        else delete spawns[animalId]
         set({
-          grazingPenIds: isOut
-            ? grazingPenIds.filter((item) => item !== id)
-            : [...grazingPenIds, id],
-          penMenuId: null,
+          grazingAnimalIds: [...state.grazingAnimalIds, animalId],
+          grazingSpawns: spawns,
+          selectedAnimalId:
+            state.selectedAnimalId === animalId
+              ? null
+              : state.selectedAnimalId,
         })
-        playCue(isOut ? 'whoosh-in' : 'whoosh-out')
+        playCue('whoosh-out')
+        return true
+      },
+
+      recallAnimal: (animalId) => {
+        const state = get()
+        if (!state.grazingAnimalIds.includes(animalId)) return
+        const spawns = { ...state.grazingSpawns }
+        delete spawns[animalId]
+        set({
+          grazingAnimalIds: state.grazingAnimalIds.filter(
+            (id) => id !== animalId,
+          ),
+          grazingSpawns: spawns,
+        })
+        playCue('whoosh-in')
       },
 
       addAnimal: (penId) => {
@@ -591,7 +658,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           selectedAnimalId,
           draftPenId,
           draftAnimalId,
-          grazingPenIds,
+          grazingAnimalIds,
+          grazingSpawns,
         } = get()
         if (!confirm) return
 
@@ -615,6 +683,11 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           const nextPens = relaxPens(
             pens.filter((pen) => pen.id !== confirm.penId),
           )
+          const grazing = retainGrazing(
+            nextPens,
+            grazingAnimalIds,
+            grazingSpawns,
+          )
           set({
             pens: nextPens,
             confirm: null,
@@ -627,9 +700,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                 ? selectedAnimalId
                 : null,
             penMenuId: null,
-            grazingPenIds: grazingPenIds.filter(
-              (id) => id !== confirm.penId,
-            ),
+            ...grazing,
             draftPenId:
               draftPenId === confirm.penId ? null : draftPenId,
             editingPenId:
@@ -650,11 +721,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
         set({
           pens: nextPens,
           confirm: null,
-          // A released pen whose last animal left the herd has nothing left
-          // out on the screen; it quietly stops grazing.
-          grazingPenIds: grazingPenIds.filter((id) =>
-            nextPens.some((pen) => pen.id === id && pen.animals.length > 0),
-          ),
+          ...retainGrazing(nextPens, grazingAnimalIds, grazingSpawns),
           journalAnimalId:
             journalAnimalId === confirm.animalId ? null : journalAnimalId,
           selectedAnimalId:

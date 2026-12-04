@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { World } from './world/World'
 import { ReminderController } from './ui/ReminderController'
+import { ArchiveBridge } from './ui/ArchiveBridge'
 import { initPersistence } from './state/persistence'
 
 export default function App() {
@@ -19,6 +20,8 @@ export default function App() {
       {/* Keeps the reminder clock and publishes snapshots to the
           transparent screen overlay. */}
       <ReminderController />
+      {/* Serves the on-screen archive with data and applies its edits. */}
+      <ArchiveBridge />
     </div>
   )
 }

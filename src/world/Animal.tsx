@@ -2,7 +2,8 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { isAnimalDone, useFieldStore } from '../state/store'
-import type { Animal, Pen } from '../state/types'
+import type { Animal, AnimalKind, Pen } from '../state/types'
+import { desktopApi } from '../state/boot'
 import { clamp, mulberry32 } from '../lib/random'
 import {
   ANGRY_TEMPER,
@@ -70,6 +71,63 @@ const KNOCK_DOWN_MS = KNOCKED_REST_MS + 600
 const DANGER_SPEED = 22
 /** A plain click startles the animal into standing still for a moment. */
 const CLICK_PAUSE_MS = 5000
+/** Pointer travel (screen px) before a press becomes a drag. */
+const DRAG_THRESHOLD_PX = 6
+
+interface DragPoint {
+  clientX: number
+  clientY: number
+  screenX: number
+  screenY: number
+}
+
+/** Frozen appearance of the carried beast, captured at press time. */
+interface DragPreviewSetup {
+  animalId: string
+  kind: AnimalKind
+  seed: number
+  temper: number
+  done: boolean
+  width: number
+  height: number
+  /** Pointer → visual centre offset in CSS pixels. */
+  offsetX: number
+  offsetY: number
+}
+
+/**
+ * Whether a drag ended beyond the application window's content area. Client
+ * coordinates are the primary signal; screen coordinates are a fallback for
+ * platforms that clamp the former at the window edge.
+ */
+function isOutsideAppWindow(point: DragPoint): boolean {
+  const width = window.innerWidth
+  const height = window.innerHeight
+  // Releasing on the very edge counts as "out": window managers may clamp
+  // the pointer at the border even though the user kept dragging outward.
+  const edge = 2
+  if (
+    point.clientX <= edge ||
+    point.clientY <= edge ||
+    point.clientX >= width - edge ||
+    point.clientY >= height - edge
+  ) {
+    return true
+  }
+  // Window chrome sits outside the content area; on macOS the title bar is
+  // the difference between the outer and inner heights.
+  const left =
+    window.screenX + Math.max(0, (window.outerWidth - width) / 2)
+  const top =
+    window.screenY + Math.max(0, window.outerHeight - height)
+  const margin = 2
+  return (
+    point.screenX < left - margin ||
+    point.screenX > left + width + margin ||
+    point.screenY < top - margin ||
+    point.screenY > top + height + margin
+  )
+}
 
 function pickTarget(inner: Point[], random: () => number): Point {
   return randomRoomyPointInPolygon(inner, random, TARGET_CLEARANCE)
@@ -142,6 +200,7 @@ export const AnimalView = memo(function AnimalView({
   const focusPen = useFieldStore((state) => state.focusPen)
   const setAnimalTemper = useFieldStore((state) => state.setAnimalTemper)
   const selectAnimal = useFieldStore((state) => state.selectAnimal)
+  const releaseAnimal = useFieldStore((state) => state.releaseAnimal)
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const flipRef = useRef<HTMLDivElement>(null)
@@ -178,6 +237,16 @@ export const AnimalView = memo(function AnimalView({
     pointerId: number
     startedAt: number
   } | null>(null)
+  /** Where a press started, so a drag can follow the pointer and come home. */
+  const dragStartRef = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    clientX: number
+    clientY: number
+  } | null>(null)
+  const draggingRef = useRef(false)
+  const dragPreviewSetupRef = useRef<DragPreviewSetup | null>(null)
   const suppressOpenRef = useRef(0)
   const clickPauseUntilRef = useRef(0)
   const knockedUntilRef = useRef(0)
@@ -316,6 +385,7 @@ export const AnimalView = memo(function AnimalView({
         !doneRef.current &&
         !pauseRef.current &&
         !hold &&
+        !draggingRef.current &&
         !knockedUntilRef.current &&
         temper < ANGRY_TEMPER &&
         herdHasAngryRef.current &&
@@ -366,6 +436,11 @@ export const AnimalView = memo(function AnimalView({
         current.vx = 0
         current.vy = 0
       } else if (knockedUntilRef.current) {
+        mode = 'idle'
+        current.vx = 0
+        current.vy = 0
+      } else if (draggingRef.current) {
+        // The pointer owns the position while it carries the animal.
         mode = 'idle'
         current.vx = 0
         current.vy = 0
@@ -637,12 +712,37 @@ export const AnimalView = memo(function AnimalView({
     if (event.button !== 0) return
     const pointerId = event.pointerId
     const startedAt = performance.now()
+    const current = agentRef.current
     pressRef.current = {
       pointerId,
       startedAt,
     }
-    if (doneRef.current) return
+    if (current) {
+      dragStartRef.current = {
+        pointerId,
+        x: current.x,
+        y: current.y,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      }
+      // Freeze the beast's on-screen look now. The overlay copy must match
+      // size and centre while the app window clips the original.
+      const art = wrapRef.current?.querySelector<SVGElement>('.animal-art')
+      const rect = art?.getBoundingClientRect()
+      dragPreviewSetupRef.current = {
+        animalId: animal.id,
+        kind: animal.kind,
+        seed: animal.seed,
+        temper: doneRef.current ? 0 : animal.temper,
+        done: doneRef.current,
+        width: rect?.width ?? 120,
+        height: rect?.height ?? 90,
+        offsetX: rect ? rect.left + rect.width / 2 - event.clientX : 0,
+        offsetY: rect ? rect.top + rect.height / 2 - event.clientY : 0,
+      }
+    }
     event.currentTarget.setPointerCapture?.(pointerId)
+    if (doneRef.current) return
     holdRef.current = {
       pointerId,
       base: temperRef.current,
@@ -657,7 +757,151 @@ export const AnimalView = memo(function AnimalView({
     }, HOLD_DELAY_MS)
   }
 
+  /**
+   * Stream the carried beast's screen-space pose to the always-on-top
+   * overlay. It stays hidden until the pointer leaves the app window, then
+   * takes over the visible beast for the rest of the drag.
+   */
+  const sendDragPreview = (event: DragPoint, facing: 1 | -1) => {
+    const setup = dragPreviewSetupRef.current
+    if (!setup || !desktopApi) return
+    desktopApi.setDragPreview({
+      active: true,
+      animalId: setup.animalId,
+      kind: setup.kind,
+      seed: setup.seed,
+      temper: setup.temper,
+      done: setup.done,
+      width: setup.width,
+      height: setup.height,
+      facing,
+      x: event.screenX + setup.offsetX,
+      y: event.screenY + setup.offsetY,
+      outside: isOutsideAppWindow(event),
+    })
+  }
+
+  /**
+   * Carry an animal with the pointer. Crossing the window edge is the release
+   * gesture: the beast is put out on the screen where it was dropped. A drag
+   * that ends inside the window (or is cancelled) simply walks back home.
+   */
+  const handleAnimalPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    const start = dragStartRef.current
+    if (!start || start.pointerId !== event.pointerId) return
+    const current = agentRef.current
+    if (!current) return
+    if (!draggingRef.current && event.buttons === 0) {
+      dragStartRef.current = null
+      dragPreviewSetupRef.current = null
+      return
+    }
+    if (draggingRef.current && event.buttons === 0) {
+      // The release fell outside the window and its pointerup was missed;
+      // this move is the first evidence the button is up.
+      finishAnimalDrag(event, false)
+      return
+    }
+    const dx = event.clientX - start.clientX
+    const dy = event.clientY - start.clientY
+    if (!draggingRef.current) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
+      draggingRef.current = true
+      // A drag is not a temper hold: undo the pending meter and any value
+      // the press may already have ramped up.
+      const hold = holdRef.current
+      if (hold && hold.pointerId === event.pointerId) {
+        window.clearTimeout(holdMeterTimerRef.current)
+        holdMeterTimerRef.current = undefined
+        holdRef.current = null
+        setHolding(false)
+        const restore = doneRef.current ? 0 : animal.temper
+        temperRef.current = restore
+        const level = temperLevelOf(restore)
+        if (levelRef.current !== level) {
+          levelRef.current = level
+          setTemperLevel(level)
+        }
+      }
+      wrapRef.current?.classList.add('is-dragging')
+    }
+    event.stopPropagation()
+    const zoom = cameraMotion.zoom > 0.05 ? cameraMotion.zoom : 1
+    current.x = start.x + dx / zoom
+    current.y = start.y + dy / zoom
+    current.vx = 0
+    current.vy = 0
+    if (Math.abs(dx) > 1) current.facing = dx >= 0 ? 1 : -1
+    sendDragPreview(event, current.facing)
+  }
+
+  const finishAnimalDrag = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    cancelled: boolean,
+  ) => {
+    const start = dragStartRef.current
+    const wasDragging = draggingRef.current
+    const previewSetup = dragPreviewSetupRef.current
+    dragStartRef.current = null
+    pressRef.current = null
+    draggingRef.current = false
+    if (wasDragging) {
+      // Last pose at the release point, then hand the animal to the normal
+      // released view (the overlay copy lingers briefly to cross-fade).
+      if (!cancelled) {
+        sendDragPreview(event, agentRef.current?.facing ?? 1)
+      }
+      desktopApi?.setDragPreview({ active: false })
+    }
+    dragPreviewSetupRef.current = null
+    wrapRef.current?.classList.remove('is-dragging')
+    window.clearTimeout(holdMeterTimerRef.current)
+    holdMeterTimerRef.current = undefined
+    holdRef.current = null
+    setHolding(false)
+    const current = agentRef.current
+    if (start && current) {
+      // The pen copy always goes home first; while it is out on the screen it
+      // is hidden anyway, and on recall it must reappear inside the fence.
+      current.x = start.x
+      current.y = start.y
+      current.vx = 0
+      current.vy = 0
+      current.mode = 'graze'
+      current.timer = 0.8 + current.random() * 1.2
+      current.blocked = 0
+      current.bestDistance = Infinity
+      current.stall = 0
+    }
+    if (!wasDragging || cancelled) return
+    if (!isOutsideAppWindow(event)) return
+    const released = releaseAnimal(
+      pen.id,
+      animal.id,
+      // Continue from the preview's centre, not the raw cursor, so the
+      // hand-off does not jump by the grab offset.
+      previewSetup
+        ? {
+            x: event.screenX + previewSetup.offsetX,
+            y: event.screenY + previewSetup.offsetY,
+          }
+        : { x: event.screenX, y: event.screenY },
+    )
+    // Leave the pen without a visible flash. ReminderController owns this
+    // class from the next view snapshot on and will drop it again if the
+    // stage cannot draw the beast (the 100-beast limit).
+    if (released) wrapRef.current?.classList.add('is-reminding')
+  }
+
   const endTemperHold = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (draggingRef.current) {
+      finishAnimalDrag(event, event.type === 'pointercancel')
+      return
+    }
+    dragStartRef.current = null
+    dragPreviewSetupRef.current = null
     const press = pressRef.current
     if (press && press.pointerId === event.pointerId) {
       pressRef.current = null
@@ -692,7 +936,13 @@ export const AnimalView = memo(function AnimalView({
   }
 
   useEffect(
-    () => () => window.clearTimeout(holdMeterTimerRef.current),
+    () => () => {
+      window.clearTimeout(holdMeterTimerRef.current)
+      if (dragPreviewSetupRef.current) {
+        desktopApi?.setDragPreview({ active: false })
+        dragPreviewSetupRef.current = null
+      }
+    },
     [],
   )
 
@@ -731,6 +981,7 @@ export const AnimalView = memo(function AnimalView({
               openAnimal()
             }}
             onPointerDown={beginTemperHold}
+            onPointerMove={handleAnimalPointerMove}
             onPointerUp={endTemperHold}
             onPointerCancel={endTemperHold}
             onLostPointerCapture={endTemperHold}
