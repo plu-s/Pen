@@ -9,14 +9,11 @@ import type { ReminderView } from '@shared/protocol'
 import { CowArt, HorseArt } from '../world/AnimalArt'
 import { temperLevelOf } from '../lib/temper'
 
-type ReminderPhase = 'charging' | 'roaming' | 'leaving'
+type ReminderPhase = 'fading' | 'roaming' | 'leaving'
 
 interface ActiveReminder extends ReminderView {
   landingX: number
   landingY: number
-  fromX: number
-  fromY: number
-  duration: number
   phase: ReminderPhase
 }
 
@@ -35,10 +32,6 @@ const LEAVE_MS = 180
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
-}
-
-function areaRadius(width: number, height: number): number {
-  return clamp(Math.min(width, height) * 0.22, 145, 280)
 }
 
 function beastWidth(width: number, height: number): number {
@@ -117,31 +110,49 @@ export function OverlayApp() {
     el.style.transform = `scaleX(${facing})`
   }
 
-  function pickRoamTarget(
-    roamer: Roamer,
-    cx: number,
-    cy: number,
-    limit: number,
-  ) {
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+  /** A short stroll target; grazing pauses between strolls let the animal
+      wander across the whole screen over time. */
+  function pickRoamTarget(roamer: Roamer, w: number, h: number) {
+    const size = sizeRef.current
+    const mx = size / 2
+    const my = (size * 0.73333) / 2
+    const stroll = clamp(Math.min(w, h) * 0.2, 120, 320)
+    for (let attempt = 0; attempt < 8; attempt += 1) {
       const angle = Math.random() * Math.PI * 2
-      const distance = Math.sqrt(Math.random()) * limit * 0.82
-      const x = cx + Math.cos(angle) * distance
-      const y = cy + Math.sin(angle) * distance
-      if (Math.hypot(x - roamer.x, y - roamer.y) > sizeRef.current * 0.35) {
+      const distance = 40 + Math.random() * (stroll - 40)
+      const x = clamp(
+        roamer.x + Math.cos(angle) * distance,
+        mx,
+        Math.max(mx, w - mx),
+      )
+      const y = clamp(
+        roamer.y + Math.sin(angle) * distance,
+        my,
+        Math.max(my, h - my),
+      )
+      if (Math.hypot(x - roamer.x, y - roamer.y) > size * 0.35) {
         roamer.targetX = x
         roamer.targetY = y
         return
       }
     }
-    roamer.targetX = cx
-    roamer.targetY = cy
+    roamer.targetX = roamer.x
+    roamer.targetY = roamer.y
+  }
+
+  /** Keep a beast fully on screen after separation nudges or a resize. */
+  function containRoamer(roamer: Roamer) {
+    const { w, h } = viewportRef.current
+    const mx = sizeRef.current / 2
+    const my = (sizeRef.current * 0.73333) / 2
+    roamer.x = clamp(roamer.x, mx, Math.max(mx, w - mx))
+    roamer.y = clamp(roamer.y, my, Math.max(my, h - my))
   }
 
   function arrive(key: string) {
     setActive((previous) =>
       previous.map((item) =>
-        item.key === key && item.phase === 'charging'
+        item.key === key && item.phase === 'fading'
           ? { ...item, phase: 'roaming' }
           : item,
       ),
@@ -157,14 +168,13 @@ export function OverlayApp() {
   function pickLanding(
     cx: number,
     cy: number,
-    radius: number,
     occupied: { x: number; y: number }[],
   ) {
-    // A lone reminder walks straight into the middle of the screen. Extra
-    // animals land close around it, then everyone wanders in the invisible
-    // area.
+    // A lone reminder fades in at the middle of the screen. Extra animals
+    // fade in close around it, then everyone wanders freely across the
+    // whole screen.
     if (occupied.length === 0) return { x: cx, y: cy }
-    const reach = radius * 0.32
+    const reach = sizeRef.current * 0.85
     let best = { x: cx, y: cy }
     let bestScore = -Infinity
     for (let attempt = 0; attempt < 24; attempt += 1) {
@@ -217,7 +227,7 @@ export function OverlayApp() {
     scheduleRemoval(key)
   }
 
-  // Reconcile each snapshot: new keys charge in, vanished keys fade out.
+  // Reconcile each snapshot: new keys fade in, vanished keys fade out.
   useEffect(() => {
     const incoming = new Map(reminders.map((view) => [view.key, view]))
     for (const key of suppressedRef.current) {
@@ -234,30 +244,14 @@ export function OverlayApp() {
       const { w, h } = viewportRef.current
       const cx = w / 2
       const cy = h / 2
-      const width = beastWidth(w, h)
-      const radius = areaRadius(w, h)
       const occupied = [...roamersRef.current.values()].map((roamer) => ({
         x: roamer.x,
         y: roamer.y,
       }))
       const next: ActiveReminder[] = []
-      additions.forEach((view, index) => {
-        const landing = pickLanding(cx, cy, radius, occupied)
+      additions.forEach((view) => {
+        const landing = pickLanding(cx, cy, occupied)
         occupied.push(landing)
-        const startY =
-          additions.length > 1
-            ? clamp(
-                h * (0.2 + (0.6 * (index + 0.5)) / additions.length) +
-                  (Math.random() - 0.5) * h * 0.04,
-                width,
-                h - width,
-              )
-            : clamp(h * (0.22 + Math.random() * 0.56), width, h - width)
-        const startX = -width / 2 - 28
-        const fromX = startX - landing.x
-        const fromY = startY - landing.y
-        const distance = Math.hypot(fromX, fromY)
-        const duration = clamp(1.5 + distance / 720, 1.9, 3.2)
         roamersRef.current.set(view.key, {
           x: landing.x,
           y: landing.y,
@@ -266,17 +260,14 @@ export function OverlayApp() {
           speed: 9 + Math.random() * 7,
           facing: 1,
           pauseUntil: performance.now() + 500 + Math.random() * 1200,
-          mode: 'walk',
+          mode: 'graze',
         })
         liveRef.current.add(view.key)
         next.push({
           ...view,
           landingX: landing.x,
           landingY: landing.y,
-          fromX,
-          fromY,
-          duration,
-          phase: 'charging',
+          phase: 'fading',
         })
       })
       setActive((previous) => [...previous, ...next])
@@ -335,10 +326,6 @@ export function OverlayApp() {
       const dt = Math.min(0.05, Math.max(0, (time - last) / 1000))
       last = time
       const { w, h } = viewportRef.current
-      const cx = w / 2
-      const cy = h / 2
-      const radius = areaRadius(w, h)
-      const limit = Math.max(24, radius - sizeRef.current * 0.36)
       const roaming = activeRef.current.filter(
         (item) => item.phase === 'roaming',
       )
@@ -356,7 +343,7 @@ export function OverlayApp() {
         if (roamer.mode === 'graze') {
           roamer.mode = 'walk'
           modeOf(item.key, 'walk')
-          pickRoamTarget(roamer, cx, cy, limit)
+          pickRoamTarget(roamer, w, h)
         }
 
         const dx = roamer.targetX - roamer.x
@@ -365,7 +352,7 @@ export function OverlayApp() {
         if (distance < 3) {
           roamer.mode = 'graze'
           modeOf(item.key, 'graze')
-          roamer.pauseUntil = time + 900 + Math.random() * 2100
+          roamer.pauseUntil = time + 1500 + Math.random() * 3500
           continue
         }
         const stepLength = Math.min(distance, roamer.speed * dt)
@@ -415,15 +402,8 @@ export function OverlayApp() {
       }
 
       for (const entry of roamers) {
-        const roamer = entry.roamer
-        const ox = roamer.x - cx
-        const oy = roamer.y - cy
-        const distance = Math.hypot(ox, oy)
-        if (distance > limit) {
-          roamer.x = cx + (ox / distance) * limit
-          roamer.y = cy + (oy / distance) * limit
-        }
-        moveBeast(entry.key, roamer.x, roamer.y)
+        containRoamer(entry.roamer)
+        moveBeast(entry.key, entry.roamer.x, entry.roamer.y)
       }
       frame = requestAnimationFrame(step)
     }
@@ -432,25 +412,13 @@ export function OverlayApp() {
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  // Keep static animals inside the invisible area after a resize.
+  // Keep beasts on screen after a resize.
   useEffect(() => {
-    const cx = viewport.w / 2
-    const cy = viewport.h / 2
-    const limit = Math.max(
-      24,
-      areaRadius(viewport.w, viewport.h) - sizeRef.current * 0.36,
-    )
     for (const item of activeRef.current) {
       if (item.phase !== 'roaming') continue
       const roamer = roamersRef.current.get(item.key)
       if (!roamer) continue
-      const ox = roamer.x - cx
-      const oy = roamer.y - cy
-      const distance = Math.hypot(ox, oy)
-      if (distance > limit) {
-        roamer.x = cx + (ox / distance) * limit
-        roamer.y = cy + (oy / distance) * limit
-      }
+      containRoamer(roamer)
       moveBeast(item.key, roamer.x, roamer.y)
     }
   }, [viewport])
@@ -513,8 +481,7 @@ export function OverlayApp() {
               beastRefs.current.set(item.key, element)
               if (!element.dataset.ready) {
                 element.dataset.ready = '1'
-                element.dataset.mode =
-                  item.phase === 'charging' ? 'walk' : 'graze'
+                element.dataset.mode = 'graze'
                 element.style.transform = `translate3d(${item.landingX}px, ${item.landingY}px, 0) translate(-50%, -50%)`
               }
             }}
@@ -525,17 +492,10 @@ export function OverlayApp() {
           >
             <div
               className={`reminder-charger${
-                item.phase === 'charging' ? ' is-charging' : ''
+                item.phase === 'fading' ? ' is-fading' : ''
               }`}
-              style={
-                {
-                  '--from-x': `${item.fromX}px`,
-                  '--from-y': `${item.fromY}px`,
-                  '--charge-duration': `${item.duration}s`,
-                } as CSSProperties
-              }
               onAnimationEnd={(event) => {
-                if (event.animationName === 'reminder-charge-in') {
+                if (event.animationName === 'reminder-fade-in') {
                   arrive(item.key)
                 }
               }}

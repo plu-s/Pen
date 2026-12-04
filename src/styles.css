@@ -3027,19 +3027,18 @@ html.reminders-active .hover-tag {
   height: 100%;
 }
 
-.reminder-charger.is-charging {
-  will-change: transform;
-  animation: reminder-charge-in var(--charge-duration, 2.4s)
-    cubic-bezier(0.12, 0.72, 0.16, 1) both;
+.reminder-charger.is-fading {
+  animation: reminder-fade-in 600ms ease-out both;
 }
 
-@keyframes reminder-charge-in {
+@keyframes reminder-fade-in {
   from {
-    transform: translate3d(var(--from-x, -100vw), var(--from-y, 0), 0)
-      scale(1.04);
+    opacity: 0;
+    transform: scale(0.94);
   }
   to {
-    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    transform: none;
   }
 }
 
