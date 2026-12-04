@@ -23,6 +23,7 @@ type StepKey =
   | 'setReminder'
   | 'temper'
   | 'progress'
+  | 'grazing'
 
 interface GuideStep {
   key: StepKey
@@ -74,6 +75,12 @@ const STEPS: GuideStep[] = [
     instruction: '滚轮停在牛马身上，推到最大',
     detail: '长到最大就是吃饱，这件事就完成了。',
   },
+  {
+    key: 'grazing',
+    label: '放养',
+    instruction: '单击圈牌，选「放出去吃草」',
+    detail: '整圈牛马会散落到屏幕上吃草；双击它们会受惊跑开，再点圈牌可「赶回牛马圈」。',
+  },
 ]
 
 type CompletedMap = Record<StepKey, boolean>
@@ -99,6 +106,9 @@ function inferCompleted(
     setReminder: animals.some((animal) => animal.reminderAt !== null),
     temper: animals.some((animal) => animal.temper > 0.001),
     progress: animals.some(isAnimalDone),
+    // A released herd is transient and never persisted, so the mark effect
+    // observes it live; a fresh mount always starts with nothing out.
+    grazing: false,
   }
 }
 
@@ -123,6 +133,7 @@ export function OnboardingGuide() {
   const journalAnimalId = useFieldStore((state) => state.journalAnimalId)
   const editingPenId = useFieldStore((state) => state.editingPenId)
   const draftPenId = useFieldStore((state) => state.draftPenId)
+  const grazingPenIds = useFieldStore((state) => state.grazingPenIds)
   const onboardingDone = useSyncExternalStore(
     subscribeSettings,
     () => getSettings().onboardingDone,
@@ -159,6 +170,7 @@ export function OnboardingGuide() {
       mark('setReminder')
     }
     if (animals.some(isAnimalDone)) mark('progress')
+    if (grazingPenIds.length > 0) mark('grazing')
 
     let temperChanged = false
     const next = new Map<string, number>()
@@ -171,7 +183,7 @@ export function OnboardingGuide() {
     }
     previousTemperRef.current = next
     if (temperChanged) mark('temper')
-  }, [pens, focusedPenId, journalAnimalId, draftPenId, mark])
+  }, [pens, focusedPenId, journalAnimalId, draftPenId, grazingPenIds, mark])
 
   const currentStep =
     STEPS.find((step) => !completed[step.key]) ?? null
@@ -181,6 +193,10 @@ export function OnboardingGuide() {
   const guideAnimal = useMemo(
     () => pickGuideAnimal(pens, focusedPenId),
     [pens, focusedPenId],
+  )
+  const committedPens = useMemo(
+    () => (draftPenId ? pens.filter((pen) => pen.id !== draftPenId) : pens),
+    [pens, draftPenId],
   )
   const needsAnimal =
     currentStep?.key === 'viewJournal' ||
@@ -233,6 +249,20 @@ export function OnboardingGuide() {
           ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
           : '.pen-add-animal'
     }
+    if (currentStep.key === 'grazing') {
+      // Opening the pen menu happens on the sign. Prefer a pen that actually
+      // has a herd, and stay on the focused pen when it can be released.
+      const pen =
+        committedPens.find(
+          (item) => item.id === focusedPenId && item.animals.length > 0,
+        ) ??
+        committedPens.find((item) => item.animals.length > 0) ??
+        committedPens.find((item) => item.id === focusedPenId) ??
+        committedPens[0]
+      return pen
+        ? `[data-sign-pen-id="${CSS.escape(pen.id)}"]`
+        : '.rancher-hit'
+    }
     return guideAnimal
       ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
       : '.pen-add-animal'
@@ -244,6 +274,8 @@ export function OnboardingGuide() {
     pens,
     guideAnimal,
     journalAnimalId,
+    committedPens,
+    focusedPenId,
   ])
 
   useEffect(() => {
@@ -304,16 +336,23 @@ export function OnboardingGuide() {
 
   const namingPen =
     currentStep?.key === 'createPen' && editingPenId !== null
+  const noHerdToRelease =
+    currentStep?.key === 'grazing' &&
+    !committedPens.some((pen) => pen.animals.length > 0)
   const instruction = namingPen
     ? '先给牛马圈起个名字'
-    : animalMissing
-      ? '先点「+」添一头还没吃饱的牛马'
-      : currentStep?.instruction ?? ''
+    : noHerdToRelease
+      ? '先点圈里的「+」添一头牛马'
+      : animalMissing
+        ? '先点「+」添一头还没吃饱的牛马'
+        : currentStep?.instruction ?? ''
   const detail = namingPen
     ? '回车落名；没有名字就不会建圈。'
-    : animalMissing
-      ? '记得在档案里起个名字，它才会留下。'
-      : currentStep?.detail ?? ''
+    : noHerdToRelease
+      ? '放养需要至少一头牛马；添好并起名后，再点圈牌选「放出去吃草」。'
+      : animalMissing
+        ? '记得在档案里起个名字，它才会留下。'
+        : currentStep?.detail ?? ''
 
   return (
     <>
