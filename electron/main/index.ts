@@ -234,6 +234,11 @@ function createOverlayWindow(): void {
 
   overlayReady = false
   const win = new BrowserWindow({
+    // Size and place the stage before the page ever lays out. Creating it at
+    // Electron's default 800×600 and moving it later would let the renderer
+    // compute the "screen centre" from the default size — on a 1920×1080
+    // display that lands the first beast near the top-left corner.
+    ...overlayWindowBounds(),
     show: false,
     frame: false,
     transparent: true,
@@ -310,22 +315,28 @@ function sendOverlayState(): void {
   )
 }
 
-function positionOverlayWindow(win: BrowserWindow): void {
+function overlayWindowBounds(): {
+  x: number
+  y: number
+  width: number
+  height: number
+} {
   // Follow the monitor the user is actually on, not necessarily the one
   // the pasture window was last using.
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const { x, y, width, height } = display.workArea
-  win.setBounds({
+  return {
     x: Math.round(x),
     y: Math.round(y),
     width: Math.round(width),
     height: Math.round(height),
-  })
+  }
 }
 
 /** Show a loaded stage on the cursor's display, without activating it. */
 function presentOverlayWindow(win: BrowserWindow): void {
-  positionOverlayWindow(win)
+  // The bounds were chosen when the window was created; moving it here would
+  // race the renderer's first layout and re-introduce off-centre landings.
   win.setAlwaysOnTop(true, 'floating')
   win.setIgnoreMouseEvents(true, { forward: true })
   win.showInactive()

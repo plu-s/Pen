@@ -299,18 +299,34 @@ export function OverlayApp() {
   }
 
   /**
-   * Where an arriving beast fades in. A lone arrival still appears at the
-   * middle of the screen (the single-reminder look). Everything after the
-   * first beast of a batch — a released herd, or several reminders due at
-   * once — is scattered over the whole stage by farthest-point sampling, so
-   * the herd does not start piled on top of itself.
+   * Landing spots follow what the beast is. Reminders always appear at the
+   * screen centre; when several land together their spots fan out on a small
+   * golden-angle ring around that centre so they do not perfectly overlap.
+   * Grazing beasts always scatter across the whole stage, whether one or
+   * many are released, using farthest-point sampling so a herd does not
+   * start piled on top of itself.
    */
   function pickLanding(
     cx: number,
     cy: number,
     occupied: { x: number; y: number }[],
+    grazing: boolean,
+    reminderIndex: number,
   ) {
-    if (occupied.length === 0) return { x: cx, y: cy }
+    if (!grazing) {
+      if (reminderIndex <= 0) return { x: cx, y: cy }
+      const { w, h } = viewportRef.current
+      const size = sizeRef.current
+      const angle = reminderIndex * 2.399963229728653 // golden angle
+      // Roughly three-quarters of a body from the centre: still clearly
+      // "at the screen centre", but the first pair no longer lands half a
+      // body inside one another while they fade in.
+      const radius = size * 0.75
+      return {
+        x: clamp(cx + Math.cos(angle) * radius, size / 2, w - size / 2),
+        y: clamp(cy + Math.sin(angle) * radius, size / 2, h - size / 2),
+      }
+    }
     const { w, h } = viewportRef.current
     const size = sizeRef.current
     const halfW = size / 2
@@ -398,8 +414,20 @@ export function OverlayApp() {
         y: roamer.y,
       }))
       const next: ActiveReminder[] = []
+      // Existing reminders still on stage reserve the first ring slots, so a
+      // reminder that arrives while another is already up is offset too.
+      let reminderIndex = activeRef.current.filter(
+        (item) => !item.grazing && item.phase !== 'leaving',
+      ).length
       additions.forEach((view) => {
-        const landing = pickLanding(cx, cy, occupied)
+        const landing = pickLanding(
+          cx,
+          cy,
+          occupied,
+          view.grazing,
+          view.grazing ? 0 : reminderIndex,
+        )
+        if (!view.grazing) reminderIndex += 1
         occupied.push(landing)
         roamersRef.current.set(view.key, {
           x: landing.x,
@@ -497,7 +525,10 @@ export function OverlayApp() {
     }
   }, [reminders])
 
-  // One rAF drives every roaming animal; React never renders per frame.
+  // One rAF drives every on-stage animal (roaming and still fading in);
+  // React never renders per frame. Fading beasts join the simulation
+  // immediately: parking a simultaneous batch at its landing spots for the
+  // whole 600ms fade is what makes it look piled up before it spreads.
   useEffect(() => {
     let frame = 0
     let last = performance.now()
@@ -507,7 +538,7 @@ export function OverlayApp() {
       last = time
       const { w, h } = viewportRef.current
       const roaming = activeRef.current.filter(
-        (item) => item.phase === 'roaming',
+        (item) => item.phase === 'roaming' || item.phase === 'fading',
       )
 
       for (const item of roaming) {
