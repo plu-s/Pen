@@ -58,7 +58,12 @@ export const WORLD_HEIGHT = 2400
 export const DEFAULT_PEN_RADIUS = 168
 export const MAX_PEN_RADIUS = 460
 export const ANIMAL_SCALE_MIN = 0.65
-export const ANIMAL_SCALE_MAX = 1.8
+/**
+ * Full size (a finished task). Chosen at the old progress gauge's fourth
+ * dot: the previous maximum (the fifth dot) read as too bulky for a
+ * contented animal. Data saved above this value is clamped on load.
+ */
+export const ANIMAL_SCALE_MAX = 1.5
 /** Hard cap on notes; mirrored by the journal textarea's maxLength. */
 export const ANIMAL_NOTES_MAX = 5000
 export const ANIMAL_TITLE_MAX = 200

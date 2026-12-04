@@ -1483,17 +1483,12 @@ textarea {
   }
 }
 
-.animal[data-temper="annoyed"][data-mode="walk"] .animal-leg {
-  animation-duration: 0.48s;
-}
-
 .animal[data-temper="annoyed"] .animal-tail {
   animation-duration: 0.8s;
 }
 
 .animal[data-temper="angry"] .animal-art {
-  animation: animal-rage 0.12s steps(2, end) infinite,
-    animal-glow 0.7s ease-in-out infinite alternate;
+  animation: animal-glow 0.7s ease-in-out infinite alternate;
   filter: drop-shadow(0 0 4px rgba(255, 42, 26, 0.7))
     drop-shadow(0 0 12px rgba(255, 20, 10, 0.36));
 }
@@ -1506,52 +1501,6 @@ textarea {
   to {
     filter: drop-shadow(0 0 8px rgba(255, 36, 20, 1))
       drop-shadow(0 0 20px rgba(255, 0, 0, 0.62));
-  }
-}
-
-@keyframes animal-rage {
-  0%,
-  100% {
-    transform: translate(-1.4px, 0) rotate(-0.4deg);
-  }
-  50% {
-    transform: translate(1.4px, 0) rotate(0.4deg);
-  }
-}
-
-.animal[data-temper="angry"][data-mode="walk"] .animal-hit::before,
-.animal[data-temper="angry"][data-mode="walk"] .animal-hit::after {
-  content: "";
-  position: absolute;
-  left: -6px;
-  top: 42%;
-  width: 20px;
-  height: 2.4px;
-  border-radius: 2px;
-  background: rgba(196, 83, 47, 0.55);
-  transform-origin: 100% 50%;
-  animation: animal-rage-trail 0.28s linear infinite;
-}
-
-.animal[data-temper="angry"][data-mode="walk"] .animal-hit::after {
-  top: 58%;
-  left: -12px;
-  width: 15px;
-  animation-delay: -0.14s;
-  opacity: 0.7;
-}
-
-@keyframes animal-rage-trail {
-  0% {
-    opacity: 0;
-    transform: translateX(7px) scaleX(0.4);
-  }
-  35% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-    transform: translateX(-11px) scaleX(1.25);
   }
 }
 
@@ -1650,45 +1599,12 @@ textarea {
   }
 }
 
-.animal[data-temper="angry"][data-mode="walk"] .animal-head {
-  animation-name: animal-head-bob-angry;
-}
-
-@keyframes animal-head-bob-angry {
-  from {
-    transform: translate(1.5px, 3px) rotate(7deg);
-  }
-  to {
-    transform: translate(3px, 1px) rotate(10deg);
-  }
-}
-
-.animal[data-temper="angry"][data-mode="walk"] .animal-leg {
-  animation-name: animal-step-angry;
-  animation-duration: 0.26s;
-}
-
-@keyframes animal-step-angry {
-  from {
-    transform: rotate(-16deg);
-  }
-  to {
-    transform: rotate(20deg);
-  }
-}
-
+/* A grumpy animal walks just a little quicker. The gait itself stays the
+   ordinary one, so a pen of furious animals never looks like a stampede. */
+.animal[data-temper="angry"][data-mode="walk"] .animal-head,
+.animal[data-temper="angry"][data-mode="walk"] .animal-leg,
 .animal[data-temper="angry"][data-mode="walk"] .animal-body-group {
-  animation-name: animal-bob-angry;
-  animation-duration: 0.26s;
-}
-
-@keyframes animal-bob-angry {
-  from {
-    transform: translateY(0) rotate(-1.2deg);
-  }
-  to {
-    transform: translateY(-3px) rotate(1.6deg);
-  }
+  animation-duration: 0.5s;
 }
 
 .animal[data-temper="angry"] .animal-tail {
@@ -1825,41 +1741,6 @@ textarea {
   }
   78% {
     transform: rotate(0deg);
-  }
-}
-
-/* Knocked over by a charging herdmate: 3s on the ground, then back up. */
-.animal[data-knocked="true"] .animal-art {
-  transform-box: fill-box;
-  transform-origin: 50% 88%;
-  animation: animal-knockdown 3.6s cubic-bezier(0.3, 1.2, 0.5, 1) both;
-}
-
-/* The temper halo hangs on the flipped wrapper so it mirrors with the
-   animal's facing, and must fall with the body instead of staying upright
-   while the animal is on the ground. `80px 97.2px` is the same world point
-   as the art's 50% 88% pivot, so both elements swing around the animal's
-   feet together. */
-.animal[data-knocked="true"] .animal-flip::before {
-  transform-origin: 80px 97.2px;
-  animation: animal-knockdown 3.6s cubic-bezier(0.3, 1.2, 0.5, 1) both;
-}
-
-@keyframes animal-knockdown {
-  0% {
-    transform: rotate(0deg) translate(0, 0);
-  }
-  7% {
-    transform: rotate(84deg) translate(5px, 1px);
-  }
-  83% {
-    transform: rotate(80deg) translate(5px, 1px);
-  }
-  94% {
-    transform: rotate(16deg) translate(1px, 0);
-  }
-  100% {
-    transform: rotate(0deg) translate(0, 0);
   }
 }
 

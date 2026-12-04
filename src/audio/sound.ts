@@ -777,38 +777,6 @@ export function playTemperRelease(temper: number): void {
   }
 }
 
-export function playThud(): void {
-  const ac = acquire('thud', 180)
-  if (!ac) return
-  const t = ac.currentTime + 0.005
-  const osc = ac.createOscillator()
-  osc.type = 'sine'
-  osc.frequency.setValueAtTime(96, t)
-  osc.frequency.exponentialRampToValueAtTime(48, t + 0.16)
-  const gain = ac.createGain()
-  gain.gain.setValueAtTime(0.0001, t)
-  gain.gain.exponentialRampToValueAtTime(0.07, t + 0.006)
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2)
-  osc.connect(gain)
-  gain.connect(master!)
-  osc.start(t)
-  osc.stop(t + 0.22)
-
-  const src = noiseSource(ac)
-  const lowpass = ac.createBiquadFilter()
-  lowpass.type = 'lowpass'
-  lowpass.frequency.value = 480
-  const noiseGain = ac.createGain()
-  noiseGain.gain.setValueAtTime(0.0001, t)
-  noiseGain.gain.exponentialRampToValueAtTime(0.035, t + 0.005)
-  noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11)
-  src.connect(lowpass)
-  lowpass.connect(noiseGain)
-  noiseGain.connect(master!)
-  src.start(t, Math.random() * 1.5)
-  src.stop(t + 0.13)
-}
-
 export type SoundCue =
   | 'paper-open'
   | 'paper-close'

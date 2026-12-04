@@ -11,11 +11,7 @@ import {
   temperLevelOf,
   type TemperLevel,
 } from '../lib/temper'
-import {
-  playTemperRelease,
-  playTemperShift,
-  playThud,
-} from '../audio/sound'
+import { playTemperRelease, playTemperShift } from '../audio/sound'
 import {
   closestPointOnPolygon,
   pointInPolygon,
@@ -44,8 +40,6 @@ interface Agent {
   bestDistance: number
   /** Seconds without progress toward the target (jostled in a crowd). */
   stall: number
-  /** Seconds until the next berserk lunge. */
-  dash: number
   wanderPhase: number
   wanderRate: number
   random: () => number
@@ -63,12 +57,11 @@ const HOLD_CYCLE_MS = 5200
 const HOLD_FULL_PAUSE_MS = 800
 /** Presses shorter than this are clicks, not temper changes. */
 const HOLD_DELAY_MS = 240
-/** A knocked-over animal stays on the ground this long before getting up. */
-const KNOCKED_REST_MS = 3000
-/** Rest plus the get-up animation; matches the CSS knockdown duration. */
-const KNOCK_DOWN_MS = KNOCKED_REST_MS + 600
-/** A threatening animal faster than this (world units/s) is charging. */
-const DANGER_SPEED = 22
+/**
+ * A furious animal only ambles a little quicker than a calm one. It must not
+ * lunge or shove: a pen full of grumpy animals should still feel orderly.
+ */
+const TEMPER_SPEED_BOOST = 0.25
 /** A plain click startles the animal into standing still for a moment. */
 const CLICK_PAUSE_MS = 5000
 /** Pointer travel (screen px) before a press becomes a drag. */
@@ -173,9 +166,6 @@ export interface HerdMate {
   x: number
   y: number
   r: number
-  temper: number
-  vx: number
-  vy: number
 }
 
 interface AnimalViewProps {
@@ -209,14 +199,6 @@ export const AnimalView = memo(function AnimalView({
   const pauseRef = useRef(false)
   const done = isAnimalDone(animal)
   const doneRef = useRef(done)
-  /**
-   * Whether any herdmate is angry (per the store). Gates the per-frame
-   * knock-over scan: with a calm herd the whole pass is skipped. It is a
-   * render-time snapshot, which is safe — only a charging (angry AND moving)
-   * mate can knock, and an uncommitted angry temper only exists mid-hold,
-   * when the holder is standing still.
-   */
-  const herdHasAngryRef = useRef(false)
   const modeRef = useRef<AnimalMode>('idle')
   const agentRef = useRef<Agent | null>(null)
   const temperRef = useRef(animal.temper)
@@ -249,18 +231,12 @@ export const AnimalView = memo(function AnimalView({
   const dragPreviewSetupRef = useRef<DragPreviewSetup | null>(null)
   const suppressOpenRef = useRef(0)
   const clickPauseUntilRef = useRef(0)
-  const knockedUntilRef = useRef(0)
-  const nextKnockAtRef = useRef(0)
-  const [knocked, setKnocked] = useState(false)
   const meterRef = useRef<HTMLDivElement>(null)
 
   innerRef.current = inner
   scaleRef.current = animal.scale
   pauseRef.current = inJournal
   doneRef.current = done
-  herdHasAngryRef.current = pen.animals.some(
-    (item) => !isAnimalDone(item) && item.temper >= ANGRY_TEMPER,
-  )
   if (done) {
     // A full animal is content, but its stored temper is kept dormant so it
     // comes back if the animal is made hungry again.
@@ -295,7 +271,6 @@ export const AnimalView = memo(function AnimalView({
       blocked: 0,
       bestDistance: Infinity,
       stall: 0,
-      dash: 0.7 + random() * 1.1,
       wanderPhase: random() * Math.PI * 2,
       wanderRate: 0.4 + random() * 0.35,
       random,
@@ -309,9 +284,6 @@ export const AnimalView = memo(function AnimalView({
       x: agent.x,
       y: agent.y,
       r: 52 * scaleRef.current,
-      temper: temperRef.current,
-      vx: 0,
-      vy: 0,
     })
     return () => {
       herd.delete(animal.id)
@@ -377,66 +349,9 @@ export const AnimalView = memo(function AnimalView({
       }
       const temper = temperRef.current
 
-      // A charging furious animal simply bowls ordinary herdmates over.
-      // (Herd scans are O(n) per animal per frame — fine for tens of heads.
-      // Beyond a few hundred per pen, bucket positions into a spatial grid
-      // instead of iterating the whole map.)
-      if (
-        !doneRef.current &&
-        !pauseRef.current &&
-        !hold &&
-        !draggingRef.current &&
-        !knockedUntilRef.current &&
-        temper < ANGRY_TEMPER &&
-        herdHasAngryRef.current &&
-        now >= nextKnockAtRef.current
-      ) {
-        for (const [id, mate] of herd) {
-          if (id === animal.id) continue
-          if (mate.temper < ANGRY_TEMPER) continue
-          if (Math.hypot(mate.vx, mate.vy) < DANGER_SPEED) continue
-          const distanceToMate = Math.hypot(
-            current.x - mate.x,
-            current.y - mate.y,
-          )
-          if (
-            distanceToMate >
-            52 * scaleRef.current + mate.r + 6
-          ) {
-            continue
-          }
-          knockedUntilRef.current = now + KNOCK_DOWN_MS
-          nextKnockAtRef.current = now + KNOCK_DOWN_MS + 650
-          setKnocked(true)
-          playThud()
-          current.vx = 0
-          current.vy = 0
-          const dx = current.x - mate.x
-          const dy = current.y - mate.y
-          const distance = Math.hypot(dx, dy)
-          if (distance > 0.001) {
-            const nextX = current.x + (dx / distance) * 16
-            const nextY = current.y + (dy / distance) * 16
-            if (pointInPolygon({ x: nextX, y: nextY }, currentInner)) {
-              current.x = nextX
-              current.y = nextY
-            }
-          }
-          break
-        }
-      }
-      if (knockedUntilRef.current && now >= knockedUntilRef.current) {
-        knockedUntilRef.current = 0
-        setKnocked(false)
-      }
-
       let mode: AnimalMode
       if (doneRef.current) {
         mode = 'rest'
-        current.vx = 0
-        current.vy = 0
-      } else if (knockedUntilRef.current) {
-        mode = 'idle'
         current.vx = 0
         current.vy = 0
       } else if (draggingRef.current) {
@@ -475,33 +390,30 @@ export const AnimalView = memo(function AnimalView({
 
         if (distance < 9) {
           current.mode = 'graze'
-          // Grazing is the daily business; angry animals pause less.
+          // Long grazes are the daily business; short ones are a quick bite.
           const calm =
             current.random() < 0.16
               ? 1.2 + current.random() * 1.6
               : 4.2 + current.random() * 5.2
-          current.timer = calm * (1 - temper * 0.72)
+          current.timer = calm
           current.blocked = 0
           mode = 'graze'
         } else {
           // Amble: each stroll has its own pace, and the animal eases into
           // its grazing spot instead of walking at full speed until the stop.
-          const approach = clamp(distance / 50, 0.38 + temper * 0.52, 1)
+          // Grumpy animals only pick up the pace a little; no lunges.
+          const approach = clamp(distance / 50, 0.38, 1)
           const speed =
             (current.speed *
               current.legSpeed *
               approach *
-              (1 + temper * 2.2)) /
+              (1 + temper * TEMPER_SPEED_BOOST)) /
             (0.8 + scaleRef.current * 0.35)
-          // A slow heading wobble curves the path instead of ruler lines;
-          // an angry animal swerves hard enough to look drunk.
+          // A slow heading wobble curves the path instead of ruler lines.
           const wander =
             Math.sin(
-              (now / 1000) *
-                (current.wanderRate * (1 + temper * 2.2)) +
-                current.wanderPhase,
-            ) *
-            (0.13 + temper * 0.75)
+              (now / 1000) * current.wanderRate + current.wanderPhase,
+            ) * 0.13
           const sinW = Math.sin(wander)
           const cosW = Math.cos(wander)
           const ux = dx / distance
@@ -511,22 +423,6 @@ export const AnimalView = memo(function AnimalView({
           const blend = 1 - Math.exp(-dt * 2.6)
           current.vx += (wx * speed - current.vx) * blend
           current.vy += (wy * speed - current.vy) * blend
-          if (temper > 0.15) {
-            // A furious animal cuts side to side instead of walking straight.
-            current.vx += (current.random() - 0.5) * temper * 170 * dt
-            current.vy += (current.random() - 0.5) * temper * 170 * dt
-          }
-          // Berserk lunges: every so often it bolts in a random direction,
-          // then keeps charging until the next lunge.
-          current.dash -= dt
-          if (temper > 0.3 && current.dash <= 0) {
-            const lunge =
-              Math.atan2(dy, dx) + (current.random() - 0.5) * 1.9
-            const kick = 120 + temper * 240
-            current.vx += Math.cos(lunge) * kick
-            current.vy += Math.sin(lunge) * kick
-            current.dash = 0.45 + current.random() * 0.65
-          }
 
           for (const [id, mate] of herd) {
             if (id === animal.id) continue
@@ -574,14 +470,13 @@ export const AnimalView = memo(function AnimalView({
             current.blocked = 0
           } else {
             // Pressed head-on (crowd or fence): stand and nibble for a
-            // moment, then set out toward a fresh roomy target. Angry
-            // animals give up pressing sooner and charge elsewhere.
+            // moment, then set out toward a fresh roomy target.
             current.blocked += dt
-            if (current.blocked > BLOCKED_RETARGET * (1 - temper * 0.6)) {
+            if (current.blocked > BLOCKED_RETARGET) {
               pauseAndRetarget(current, currentInner)
             }
           }
-          if (current.stall > STALL_RETARGET * (1 - temper * 0.6)) {
+          if (current.stall > STALL_RETARGET) {
             pauseAndRetarget(current, currentInner)
           }
           if (Math.abs(current.vx) > 1.5) {
@@ -664,9 +559,6 @@ export const AnimalView = memo(function AnimalView({
         x: current.x,
         y: current.y,
         r: 52 * scaleRef.current,
-        temper: temperRef.current,
-        vx: current.vx,
-        vy: current.vy,
       })
 
       frame = requestAnimationFrame(step)
@@ -958,7 +850,6 @@ export const AnimalView = memo(function AnimalView({
       data-mode="graze"
       data-temper={temperLevel}
       data-holding={holding ? 'true' : undefined}
-      data-knocked={knocked ? 'true' : undefined}
       style={{
         transform: `translate3d(${agent.x.toFixed(2)}px, ${agent.y.toFixed(
           2,
