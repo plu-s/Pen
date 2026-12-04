@@ -505,7 +505,7 @@ export function AnimalJournal() {
                   <BellIcon />
                   {reminderAt !== null
                     ? `已设：${formatReminderAt(reminderAt)}`
-                    : '到点后，牛马会从屏幕左边冲出来'}
+                    : '到点后，牛马会淡现在屏幕上走动'}
                 </span>
                 <div className="journal-reminder-quick">
                   <button

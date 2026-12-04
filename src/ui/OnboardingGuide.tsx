@@ -20,6 +20,7 @@ type StepKey =
   | 'addAnimal'
   | 'enterPen'
   | 'viewJournal'
+  | 'setReminder'
   | 'temper'
   | 'progress'
 
@@ -56,6 +57,12 @@ const STEPS: GuideStep[] = [
     detail: '在档案里改名字、写备注，或把它赶走。',
   },
   {
+    key: 'setReminder',
+    label: '设提醒',
+    instruction: '在档案里点小铃铛，设个提醒',
+    detail: '选个时间按「设好」；到点后它会淡现在屏幕上走动，双击就能赶走。',
+  },
+  {
     key: 'temper',
     label: '调脾气',
     instruction: '按住牛马不放，调一调暴躁值',
@@ -89,6 +96,7 @@ function inferCompleted(
     addAnimal: animals.length > 0,
     enterPen: focusedPenId !== null,
     viewJournal: false,
+    setReminder: animals.some((animal) => animal.reminderAt !== null),
     temper: animals.some((animal) => animal.temper > 0.001),
     progress: animals.some(isAnimalDone),
   }
@@ -147,6 +155,9 @@ export function OnboardingGuide() {
     if (committed.length > 0) mark('createPen')
     if (animals.length > 0 && journalAnimalId === null) mark('addAnimal')
     if (focusedPenId) mark('enterPen')
+    if (animals.some((animal) => animal.reminderAt !== null)) {
+      mark('setReminder')
+    }
     if (animals.some(isAnimalDone)) mark('progress')
 
     let temperChanged = false
@@ -173,6 +184,7 @@ export function OnboardingGuide() {
   )
   const needsAnimal =
     currentStep?.key === 'viewJournal' ||
+    currentStep?.key === 'setReminder' ||
     currentStep?.key === 'temper' ||
     currentStep?.key === 'progress'
   const animalMissing = needsAnimal && !guideAnimal
@@ -213,10 +225,26 @@ export function OnboardingGuide() {
         ? `[data-pen-id="${CSS.escape(pens[0].id)}"] .pen-hit`
         : '.pen-hit'
     }
+    if (currentStep.key === 'setReminder') {
+      // The reminder lives in the journal; point at the animal to open it.
+      return journalAnimalId
+        ? '.journal-reminder'
+        : guideAnimal
+          ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
+          : '.pen-add-animal'
+    }
     return guideAnimal
       ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
       : '.pen-add-animal'
-  }, [active, currentStep, completion, editingPenId, pens, guideAnimal])
+  }, [
+    active,
+    currentStep,
+    completion,
+    editingPenId,
+    pens,
+    guideAnimal,
+    journalAnimalId,
+  ])
 
   useEffect(() => {
     const ring = ringRef.current
@@ -225,9 +253,14 @@ export function OnboardingGuide() {
       ring.style.display = 'none'
       return
     }
-    // The sign editor floats above the guide ring (z-index 80 vs 64); lift
-    // the ring only for this target so the naming input stays highlighted.
-    ring.style.zIndex = targetSelector.includes('.sign-editor') ? '82' : ''
+    // The sign editor (z 80) and the journal layer (z 100) float above the
+    // guide ring (z 64); lift the ring only for these targets so the named
+    // input and the reminder bell stay highlighted.
+    ring.style.zIndex = targetSelector.includes('.sign-editor')
+      ? '82'
+      : targetSelector.includes('.journal-reminder')
+        ? '102'
+        : ''
     let frame = 0
     const place = () => {
       const target = document.querySelector(targetSelector)
@@ -309,7 +342,9 @@ export function OnboardingGuide() {
                     知道了
                   </button>
                 </div>
-                <p className="guide-instruction">六步都学会了</p>
+                <p className="guide-instruction">
+                  {STEPS.length} 步都学会了
+                </p>
                 <p className="guide-detail">
                   去牧场里放牛马吧。引导不会再来打扰你。
                 </p>
