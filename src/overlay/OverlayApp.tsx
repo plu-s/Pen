@@ -33,6 +33,8 @@ interface Roamer {
   facing: 1 | -1
   pauseUntil: number
   mode: 'walk' | 'graze'
+  /** Bolting away after a double-click startle; moves much faster. */
+  fleeing: boolean
 }
 
 const LEAVE_MS = 180
@@ -166,6 +168,80 @@ export function OverlayApp() {
     const el = facingRefs.current.get(key)
     if (!el) return
     el.style.transform = `scaleX(${facing})`
+  }
+
+  /**
+   * A double-click startles the grazing beast: it bolts away from the spot
+   * the user poked. If the poke lands dead-centre (or via keyboard) it
+   * picks a random direction so it still visibly clears its position.
+   */
+  function startle(key: string, originX: number, originY: number) {
+    const item = activeRef.current.find((entry) => entry.key === key)
+    if (!item || item.phase !== 'roaming') return
+    const roamer = roamersRef.current.get(key)
+    if (!roamer) return
+    const { w, h } = viewportRef.current
+    const size = sizeRef.current
+    const mx = size / 2
+    const my = (size * 0.73333) / 2
+
+    let away = Math.atan2(roamer.y - originY, roamer.x - originX)
+    if (
+      !Number.isFinite(away) ||
+      Math.hypot(roamer.x - originX, roamer.y - originY) < size * 0.25
+    ) {
+      away = Math.random() * Math.PI * 2
+    }
+    const distance = clamp(Math.min(w, h) * 0.32, 160, 420)
+
+    // Mostly bolt away from the poke, with a few spread-out attempts so a
+    // cornered beast still finds space; keep the roomiest option.
+    let bestX = roamer.x
+    let bestY = roamer.y
+    let bestDistance = -1
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const spread = attempt < 8 ? (attempt - 4) * 0.42 : Math.random() * Math.PI * 2
+      const angle = away + spread
+      const x = clamp(
+        roamer.x + Math.cos(angle) * distance,
+        mx,
+        Math.max(mx, w - mx),
+      )
+      const y = clamp(
+        roamer.y + Math.sin(angle) * distance,
+        my,
+        Math.max(my, h - my),
+      )
+      const travelled = Math.hypot(x - roamer.x, y - roamer.y)
+      if (travelled > bestDistance) {
+        bestDistance = travelled
+        bestX = x
+        bestY = y
+      }
+    }
+
+    roamer.targetX = bestX
+    roamer.targetY = bestY
+    roamer.mode = 'walk'
+    roamer.pauseUntil = 0
+    roamer.fleeing = true
+    modeOf(key, 'walk')
+    if (Math.abs(bestX - roamer.x) > 0.5) {
+      const facing: 1 | -1 = bestX >= roamer.x ? 1 : -1
+      if (facing !== roamer.facing) {
+        roamer.facing = facing
+        faceBeast(key, facing)
+      }
+    }
+
+    const el = beastRefs.current.get(key)
+    if (el) {
+      el.classList.remove('is-startled')
+      // Force a style flush so rapid repeat pokes restart the flinch.
+      void el.offsetWidth
+      el.classList.add('is-startled')
+      window.setTimeout(() => el.classList.remove('is-startled'), 620)
+    }
   }
 
   /** A short stroll target; grazing pauses between strolls let the animal
@@ -322,6 +398,7 @@ export function OverlayApp() {
           facing: 1,
           pauseUntil: performance.now() + 500 + Math.random() * 1200,
           mode: 'graze',
+          fleeing: false,
         })
         liveRef.current.add(view.key)
         next.push({
@@ -441,12 +518,16 @@ export function OverlayApp() {
         const dy = roamer.targetY - roamer.y
         const distance = Math.hypot(dx, dy)
         if (distance < 3) {
+          roamer.fleeing = false
           roamer.mode = 'graze'
           modeOf(item.key, 'graze')
           roamer.pauseUntil = time + 1500 + Math.random() * 3500
           continue
         }
-        const stepLength = Math.min(distance, roamer.speed * dt)
+        const speed = roamer.fleeing
+          ? Math.max(roamer.speed * 12, sizeRef.current * 2.4)
+          : roamer.speed
+        const stepLength = Math.min(distance, speed * dt)
         roamer.x += (dx / distance) * stepLength
         roamer.y += (dy / distance) * stepLength
         if (Math.abs(dx) > 0.5) {
@@ -639,8 +720,13 @@ export function OverlayApp() {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       event.stopPropagation()
-      // A grazing beast is not a reminder: its way home is the pen's menu.
-      if (!item.grazing) dismiss(item.key)
+      // A grazing beast is not a reminder: poking it just startles it.
+      if (item.grazing) {
+        const roamer = roamersRef.current.get(item.key)
+        if (roamer) startle(item.key, roamer.x, roamer.y)
+      } else {
+        dismiss(item.key)
+      }
     }
   }
 
@@ -712,7 +798,11 @@ export function OverlayApp() {
                   }
                   onDoubleClick={(event) => {
                     event.stopPropagation()
-                    if (!item.grazing) dismiss(item.key)
+                    if (item.grazing) {
+                      startle(item.key, event.clientX, event.clientY)
+                    } else {
+                      dismiss(item.key)
+                    }
                   }}
                   onKeyDown={(event) => handleKeyDown(event, item)}
                 >
@@ -729,7 +819,11 @@ export function OverlayApp() {
                   title={item.title || '无题'}
                   onDoubleClick={(event) => {
                     event.stopPropagation()
-                    if (!item.grazing) dismiss(item.key)
+                    if (item.grazing) {
+                      startle(item.key, event.clientX, event.clientY)
+                    } else {
+                      dismiss(item.key)
+                    }
                   }}
                 >
                   <strong title={item.title}>{item.title || '无题'}</strong>

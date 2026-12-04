@@ -3068,6 +3068,30 @@ html.reminders-active .hover-tag {
   border-radius: 14px;
 }
 
+/* A double-clicked grazing beast flinches once before it bolts. */
+.reminder-beast.is-startled .reminder-art {
+  transform-origin: 50% 100%;
+  animation: reminder-startle 600ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes reminder-startle {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  18% {
+    transform: translateY(-8px) scale(1.04, 0.94);
+  }
+  38% {
+    transform: translateY(1px) scale(0.97, 1.05);
+  }
+  60% {
+    transform: translateY(-3px) scale(1.01, 0.98);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
 .reminder-bubble {
   position: absolute;
   left: 50%;
