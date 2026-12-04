@@ -2973,14 +2973,6 @@ textarea {
 
 /* ---------- Reminder herd ---------- */
 
-/* During a reminder, the pasture's own floating names are hidden so they
-   cannot duplicate the reminder labels sitting in front of them. */
-html.reminders-active .hover-tag {
-  visibility: hidden !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
 /* The pasture animal itself steps out of the pen while its reminder is up;
    the reminder layer is the only copy on screen. */
 .animal[data-animal-id] {
@@ -3060,12 +3052,6 @@ html.reminders-active .hover-tag {
   height: 100%;
   pointer-events: visiblePainted;
   cursor: pointer;
-}
-
-.reminder-art:focus-visible {
-  outline: 2px dashed rgba(246, 240, 218, 0.9);
-  outline-offset: 6px;
-  border-radius: 14px;
 }
 
 /* A double-clicked grazing beast flinches once before it bolts. */

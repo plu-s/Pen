@@ -255,7 +255,14 @@ function AnimalHoverTag({ animal, hint }: { animal: Animal; hint?: boolean }) {
       const tag = ref.current
       if (element && tag) {
         const rect = element.getBoundingClientRect()
+        // A beast that stepped out to the reminder stage (or a released
+        // herd) is hidden in the pasture; its floating name must not linger
+        // behind. Other animals keep their tags.
+        const hiddenByStage =
+          element.closest('.animal')?.classList.contains('is-reminding') ??
+          false
         if (
+          hiddenByStage ||
           rect.bottom < 0 ||
           rect.top > window.innerHeight ||
           rect.right < 0 ||

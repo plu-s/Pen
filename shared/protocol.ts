@@ -11,11 +11,9 @@ export const IPC_CHANNELS = {
   reminderDismissed: 'pen:reminder-dismissed',
   /** Main process → overlay renderer: draw this reminder set. */
   overlayState: 'pen:overlay-state',
-  /** Main process → overlay renderer: global cursor position (window DIP). */
-  overlayCursor: 'pen:overlay-cursor',
   /** Overlay renderer → main process: dismiss one reminder. */
   overlayDismiss: 'pen:overlay-dismiss',
-  /** Overlay renderer → main process: cursor is/is not over an animal. */
+  /** Overlay renderer → main process: pointer is/is not over an animal. */
   overlayInteractive: 'pen:overlay-interactive',
 } as const
 
@@ -57,6 +55,15 @@ export interface ReminderDismissal {
   at: number
 }
 
+/**
+ * Cap for grazing beasts on one overlay stage. Due reminders always occupy
+ * slots first and are never dropped by this limit; grazing animals only fill
+ * the remaining slots. Both the renderer and the main process apply the same
+ * rule so an animal is never hidden in the pasture without also being drawn
+ * on the stage.
+ */
+export const OVERLAY_MAX_BEASTS = 100
+
 /** The only bridge exposed to the main pasture renderer. */
 export interface PenDesktopApi {
   readonly bootstrap: BootstrapPayload
@@ -71,7 +78,6 @@ export interface PenDesktopApi {
 /** The minimal bridge exposed to the transparent overlay renderer. */
 export interface PenOverlayApi {
   onReminders(listener: (reminders: ReminderView[]) => void): void
-  onCursor(listener: (point: { x: number; y: number }) => void): void
   dismiss(dismissal: ReminderDismissal): void
   setInteractive(interactive: boolean): void
 }

@@ -60,7 +60,7 @@ const STEPS: GuideStep[] = [
     key: 'setReminder',
     label: '设提醒',
     instruction: '在档案里点小铃铛，设个提醒',
-    detail: '选个时间按「设好」；到点后它会淡现在屏幕上走动，双击就能赶走。',
+    detail: '选个时间按「设好」；到点后它会淡入并出现在屏幕上走动，双击就能赶走。',
   },
   {
     key: 'temper',

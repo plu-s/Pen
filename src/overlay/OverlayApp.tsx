@@ -3,7 +3,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import type { ReminderView } from '@shared/protocol'
 import { CowArt, HorseArt } from '../world/AnimalArt'
@@ -299,24 +298,37 @@ export function OverlayApp() {
     }
   }
 
+  /**
+   * Where an arriving beast fades in. A lone arrival still appears at the
+   * middle of the screen (the single-reminder look). Everything after the
+   * first beast of a batch — a released herd, or several reminders due at
+   * once — is scattered over the whole stage by farthest-point sampling, so
+   * the herd does not start piled on top of itself.
+   */
   function pickLanding(
     cx: number,
     cy: number,
     occupied: { x: number; y: number }[],
   ) {
-    // A lone reminder fades in at the middle of the screen. Extra animals
-    // fade in close around it, then everyone wanders freely across the
-    // whole screen.
     if (occupied.length === 0) return { x: cx, y: cy }
-    const reach = sizeRef.current * 0.85
+    const { w, h } = viewportRef.current
+    const size = sizeRef.current
+    const halfW = size / 2
+    const halfH = (size * 0.73333) / 2
+    // Keep the whole body on screen, with headroom for a name bubble above
+    // and enough side room that a wide bubble is not clipped.
+    const marginX = Math.min(w / 2, Math.max(halfW + 16, 124))
+    const top = Math.min(h / 2, halfH + 72)
+    const bottom = Math.min(h / 2, halfH + 16)
+    const spanX = Math.max(1, w - marginX * 2)
+    const spanY = Math.max(1, h - top - bottom)
+
     let best = { x: cx, y: cy }
     let bestScore = -Infinity
-    for (let attempt = 0; attempt < 24; attempt += 1) {
-      const angle = Math.random() * Math.PI * 2
-      const distance = Math.sqrt(Math.random()) * reach
+    for (let attempt = 0; attempt < 32; attempt += 1) {
       const candidate = {
-        x: cx + Math.cos(angle) * distance,
-        y: cy + Math.sin(angle) * distance,
+        x: marginX + Math.random() * spanX,
+        y: top + Math.random() * spanY,
       }
       let score = Infinity
       for (const point of occupied) {
@@ -691,44 +703,35 @@ export function OverlayApp() {
   }, [])
 
   // Only the animal and its bubble should capture the cursor. The main
-  // process samples the global cursor (forwarded mousemove is unreliable on
-  // a non-focusable transparent window) and this stage toggles click-through.
-  // With backgroundThrottling off the page is never marked hidden, and a
-  // hidden window is destroyed instead of shown again (the main process
-  // recreates the stage), so this mirror can never go stale — no
-  // visibilitychange or snapshot-based resets are needed.
+  // process keeps the window click-through while forwarding pointer moves
+  // (`setIgnoreMouseEvents(true, { forward: true })`), so a plain mousemove
+  // is enough to decide when to turn real clicks on. A stage is single-use:
+  // the main process re-arms click-through only when it (re)loads the stage,
+  // never on a normal snapshot, so this mirror cannot drift out of sync.
   useEffect(() => {
-    const update = (point: { x: number; y: number }) => {
-      const target = document.elementFromPoint(point.x, point.y)
-      const next = Boolean(target?.closest('.reminder-art, .reminder-bubble'))
-      if (next !== interactiveRef.current) {
-        interactiveRef.current = next
-        window.penOverlay?.setInteractive(next)
-      }
+    const setInteractive = (next: boolean) => {
+      if (next === interactiveRef.current) return
+      interactiveRef.current = next
+      window.penOverlay?.setInteractive(next)
     }
-    window.penOverlay?.onCursor(update)
+    const onMove = (event: MouseEvent) => {
+      const target = document.elementFromPoint(event.clientX, event.clientY)
+      setInteractive(
+        Boolean(target?.closest('.reminder-art, .reminder-bubble')),
+      )
+    }
+    // Safety net if the pointer leaves the stage without a final move
+    // landing on empty ground.
+    const onLeave = () => setInteractive(false)
+    window.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseleave', onLeave)
     return () => {
+      window.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseleave', onLeave)
       interactiveRef.current = false
       window.penOverlay?.setInteractive(false)
     }
   }, [])
-
-  function handleKeyDown(
-    event: ReactKeyboardEvent<HTMLDivElement>,
-    item: ActiveReminder,
-  ) {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      event.stopPropagation()
-      // A grazing beast is not a reminder: poking it just startles it.
-      if (item.grazing) {
-        const roamer = roamersRef.current.get(item.key)
-        if (roamer) startle(item.key, roamer.x, roamer.y)
-      } else {
-        dismiss(item.key)
-      }
-    }
-  }
 
   return (
     <div
@@ -789,8 +792,7 @@ export function OverlayApp() {
               >
                 <div
                   className="reminder-art"
-                  role="button"
-                  tabIndex={0}
+                  role="img"
                   aria-label={
                     item.grazing
                       ? item.title || '无题'
@@ -804,7 +806,6 @@ export function OverlayApp() {
                       dismiss(item.key)
                     }
                   }}
-                  onKeyDown={(event) => handleKeyDown(event, item)}
                 >
                   {item.kind === 'horse' ? (
                     <HorseArt variant={variant} seed={item.seed} />

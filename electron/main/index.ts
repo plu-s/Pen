@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
 import {
   IPC_CHANNELS,
+  OVERLAY_MAX_BEASTS,
   type BootstrapPayload,
   type ReminderDismissal,
   type ReminderView,
@@ -73,7 +74,6 @@ let bootstrap: BootstrapPayload
 let overlayReady = false
 let currentReminders: ReminderView[] = []
 let overlayHideTimer: NodeJS.Timeout | null = null
-let overlayCursorTimer: NodeJS.Timeout | null = null
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -152,7 +152,7 @@ function isTrustedUrl(url: string): boolean {
 
 function sanitizeReminderList(value: unknown): ReminderView[] {
   if (!Array.isArray(value)) return []
-  const list: ReminderView[] = []
+  const views: ReminderView[] = []
   const seen = new Set<string>()
   for (const raw of value) {
     if (!raw || typeof raw !== 'object') continue
@@ -174,7 +174,7 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
     }
     if (seen.has(item.key)) continue
     seen.add(item.key)
-    list.push({
+    views.push({
       key: item.key,
       penId: item.penId,
       animalId: item.animalId,
@@ -186,7 +186,16 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
       grazing: item.grazing === true,
       mute: item.mute === true,
     })
-    if (list.length >= 100) break
+  }
+
+  // Due reminders always occupy a slot; grazing animals only fill what is
+  // left. The renderer applies the same rule before hiding pasture animals,
+  // so a beast is never hidden in the pasture without being drawn here.
+  const list = views.filter((view) => !view.grazing)
+  for (const view of views) {
+    if (!view.grazing) continue
+    if (list.length >= OVERLAY_MAX_BEASTS) break
+    list.push(view)
   }
   return list
 }
@@ -213,11 +222,18 @@ function sanitizeDismissal(value: unknown): ReminderDismissal | null {
  * A transparent, always-on-top stage. It is deliberately not focusable and
  * is shown with showInactive(), so reminders never bring the pasture window
  * forward or steal the keyboard from whatever the user is doing.
+ *
+ * The stage is single-use per show cycle: it is created on demand, shown only
+ * once its page has finished loading, and destroyed after the last beast has
+ * faded. A hidden window is therefore either still loading or already gone —
+ * never a hide() + showInactive() transition, which on Windows would stop
+ * mouse clicks from reaching the renderer.
  */
 function createOverlayWindow(): void {
   if (overlayWindow && !overlayWindow.isDestroyed()) return
 
-  overlayWindow = new BrowserWindow({
+  overlayReady = false
+  const win = new BrowserWindow({
     show: false,
     frame: false,
     transparent: true,
@@ -241,37 +257,48 @@ function createOverlayWindow(): void {
       backgroundThrottling: false,
     },
   })
+  overlayWindow = win
 
-  overlayWindow.setAlwaysOnTop(true, 'floating')
-  overlayWindow.setIgnoreMouseEvents(true)
-  overlayWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  overlayWindow.webContents.on('will-navigate', (event, url) => {
+  win.setAlwaysOnTop(true, 'floating')
+  // Keep the stage click-through, but ask Chromium to forward pointer moves
+  // so the renderer can decide when a beast or bubble becomes interactive.
+  win.setIgnoreMouseEvents(true, { forward: true })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()
   })
-  overlayWindow.webContents.on('did-start-loading', () => {
+  win.webContents.on('did-start-loading', () => {
+    if (overlayWindow !== win) return
     overlayReady = false
+    // A page (re)load starts with its click-through mirror reset; make the
+    // main process match so a reload can never leave the stage capturing
+    // clicks meant for the desktop.
+    win.setIgnoreMouseEvents(true, { forward: true })
   })
-  overlayWindow.webContents.on('did-finish-load', () => {
+  win.webContents.on('did-finish-load', () => {
+    if (overlayWindow !== win) return
     overlayReady = true
     sendOverlayState()
+    if (currentReminders.length === 0 || win.isDestroyed()) return
+    if (win.isVisible()) {
+      win.setIgnoreMouseEvents(true, { forward: true })
+      return
+    }
+    // Never flash an empty stage while the page is still loading: present it
+    // only once it can actually draw the reminder set.
+    presentOverlayWindow(win)
   })
-  const win = overlayWindow
   win.on('closed', () => {
-    // A replaced stage reports 'closed' after its successor took over; it
-    // must not clobber the new window or stop its cursor poll.
     if (overlayWindow !== win) return
-    stopOverlayCursorPoll()
     overlayWindow = null
     overlayReady = false
   })
-  win.on('show', startOverlayCursorPoll)
-  win.on('hide', stopOverlayCursorPoll)
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) {
-    void overlayWindow.loadURL(`${devUrl}/overlay.html`)
+    void win.loadURL(`${devUrl}/overlay.html`)
   } else {
-    void overlayWindow.loadURL('app://pen/overlay.html')
+    void win.loadURL('app://pen/overlay.html')
   }
 }
 
@@ -281,31 +308,6 @@ function sendOverlayState(): void {
     IPC_CHANNELS.overlayState,
     currentReminders,
   )
-}
-
-/**
- * Forwarded mousemove is unreliable for a non-focusable transparent window,
- * so the main process samples the global cursor and the overlay decides
- * whether the pointer is over an animal. 40ms is fine for a slow target.
- */
-function startOverlayCursorPoll(): void {
-  if (overlayCursorTimer) return
-  overlayCursorTimer = setInterval(() => {
-    const win = overlayWindow
-    if (!win || win.isDestroyed() || !win.isVisible() || !overlayReady) return
-    const point = screen.getCursorScreenPoint()
-    const bounds = win.getBounds()
-    win.webContents.send(IPC_CHANNELS.overlayCursor, {
-      x: Math.round(point.x - bounds.x),
-      y: Math.round(point.y - bounds.y),
-    })
-  }, 40)
-}
-
-function stopOverlayCursorPoll(): void {
-  if (!overlayCursorTimer) return
-  clearInterval(overlayCursorTimer)
-  overlayCursorTimer = null
 }
 
 function positionOverlayWindow(win: BrowserWindow): void {
@@ -321,31 +323,32 @@ function positionOverlayWindow(win: BrowserWindow): void {
   })
 }
 
-/**
- * A hidden stage is never shown again. On Windows an Electron window that
- * goes through hide() + showInactive() keeps processing hover and the
- * click-through toggle, but mouse clicks stop reaching its renderer, so
- * double-click dismissals silently die. Every hidden->shown transition
- * therefore replaces the window: a fresh window has a working input
- * pipeline, and its reloaded page also starts with the renderer's
- * interactive mirror in sync with the main process.
- */
+/** Show a loaded stage on the cursor's display, without activating it. */
+function presentOverlayWindow(win: BrowserWindow): void {
+  positionOverlayWindow(win)
+  win.setAlwaysOnTop(true, 'floating')
+  win.setIgnoreMouseEvents(true, { forward: true })
+  win.showInactive()
+}
+
+/** End a show cycle; hidden stages are never reused. */
+function destroyOverlayWindow(): void {
+  const win = overlayWindow
+  overlayWindow = null
+  overlayReady = false
+  if (win && !win.isDestroyed()) win.destroy()
+}
+
 function showOverlayWindow(): void {
-  const stale = overlayWindow
-  if (stale && !stale.isDestroyed() && !stale.isVisible()) {
-    // Detach before destroy so the late 'closed' event finds the stale
-    // window already forgotten.
-    overlayWindow = null
-    overlayReady = false
-    stale.destroy()
-  }
   if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
   const win = overlayWindow
   if (!win) return
-  positionOverlayWindow(win)
-  win.setAlwaysOnTop(true, 'floating')
-  win.setIgnoreMouseEvents(true)
-  win.showInactive()
+  // Already on screen: the renderer owns click-through, and re-positioning
+  // the stage on every snapshot would make it jump between monitors.
+  if (win.isVisible()) return
+  // Still loading: did-finish-load presents the stage once it is drawable.
+  if (!overlayReady) return
+  presentOverlayWindow(win)
 }
 
 function applyReminderState(list: ReminderView[]): void {
@@ -357,20 +360,15 @@ function applyReminderState(list: ReminderView[]): void {
 
   if (list.length === 0) {
     sendOverlayState()
-    // Give the overlay a moment to fade the last animal before hiding.
+    // Give the overlay a moment to fade the last animal, then end the cycle.
     overlayHideTimer = setTimeout(() => {
       overlayHideTimer = null
       if (currentReminders.length > 0) return
-      const win = overlayWindow
-      if (!win || win.isDestroyed()) return
-      win.setIgnoreMouseEvents(true)
-      win.hide()
+      destroyOverlayWindow()
     }, 320)
     return
   }
 
-  // showOverlayWindow() creates (or replaces) the stage itself; creating it
-  // here first would hand showOverlayWindow a fresh hidden window to destroy.
   showOverlayWindow()
   sendOverlayState()
 }
@@ -422,7 +420,7 @@ function registerIpc(): void {
     if (event.sender !== overlayWindow?.webContents) return
     const win = overlayWindow
     if (!win || win.isDestroyed()) return
-    win.setIgnoreMouseEvents(value !== true)
+    win.setIgnoreMouseEvents(value !== true, { forward: true })
   })
 }
 
@@ -477,12 +475,7 @@ function createWindow(): void {
       clearTimeout(overlayHideTimer)
       overlayHideTimer = null
     }
-    stopOverlayCursorPoll()
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.destroy()
-    }
-    overlayWindow = null
-    overlayReady = false
+    destroyOverlayWindow()
     mainWindow = null
   })
 
@@ -513,7 +506,6 @@ async function start(): Promise<void> {
   }
 
   createWindow()
-  createOverlayWindow()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { ReminderView } from '@shared/protocol'
+import { OVERLAY_MAX_BEASTS, type ReminderView } from '@shared/protocol'
 import { findAnimal, isAnimalDone, useFieldStore } from '../state/store'
 import { findDueReminders } from '../lib/reminder'
 import { playReminderTune } from '../audio/sound'
@@ -43,6 +43,9 @@ export function ReminderController() {
     // The on-screen herd: due reminders first, then the animals of every
     // released pen. One animal is always one beast — a due reminder simply
     // takes over its grazing beast instead of spawning a second copy.
+    // Reminders always get a slot; grazing animals only fill what is left of
+    // the shared stage limit, so the pasture only hides what the overlay can
+    // actually draw.
     const next: ReminderView[] = []
     const seen = new Set<string>()
     for (const entry of due) {
@@ -62,9 +65,10 @@ export function ReminderController() {
           isAnimalDone(entry.animal) || entry.animal.title.trim() === '',
       })
     }
-    for (const pen of pens) {
+    grazing: for (const pen of pens) {
       if (!state.grazingPenIds.includes(pen.id)) continue
       for (const animal of pen.animals) {
+        if (next.length >= OVERLAY_MAX_BEASTS) break grazing
         if (skip?.has(animal.id) || seen.has(animal.id)) continue
         seen.add(animal.id)
         next.push({
@@ -137,9 +141,7 @@ export function ReminderController() {
   // The pasture animal steps out of the pen while it is on the screen
   // overlay — reminding or grazing — and comes back once it leaves the stage.
   useLayoutEffect(() => {
-    const root = document.documentElement
     const ids = new Set(views.map((view) => view.animalId))
-    root.classList.toggle('reminders-active', ids.size > 0)
     for (const element of document.querySelectorAll<HTMLElement>(
       '[data-animal-id]',
     )) {
@@ -160,7 +162,6 @@ export function ReminderController() {
       }
     }
     return () => {
-      root.classList.remove('reminders-active')
       for (const element of document.querySelectorAll<HTMLElement>(
         '.animal.is-reminding',
       )) {
