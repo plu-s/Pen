@@ -1,6 +1,5 @@
 appId: com.pen.ranch
 productName: Pen 牛马圈
-electronDist: node_modules/electron/dist
 directories:
   output: release
 files:
@@ -14,6 +13,25 @@ win:
     - target: portable
       arch:
         - x64
+mac:
+  category: public.app-category.productivity
+  icon: build/icon.png
+  # Ad-hoc signing ("-") keeps Apple Silicon builds launchable without a
+  # Developer ID; the result is still unnotarized. Wire up a real certificate
+  # before distributing widely. The 512×512 PNG is converted to an .icns.
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  artifactName: ${productName}-${version}-${arch}.${ext}
 portable:
   requestExecutionLevel: user
   artifactName: ${productName}-${version}-portable.${ext}

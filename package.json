@@ -10,6 +10,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "package": "npm run build && electron-builder",
+    "package:win": "npm run build && electron-builder --win --config.electronDist=node_modules/electron/dist",
+    "package:mac": "npm run build && electron-builder --mac",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run"
   },

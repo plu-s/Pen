@@ -439,6 +439,7 @@ function registerIpc(): void {
 const TITLEBAR_HEIGHT = 32
 
 function createWindow(): void {
+  const isMac = process.platform === 'darwin'
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -448,16 +449,20 @@ function createWindow(): void {
     backgroundColor: '#98ab6c',
     title: 'Pen · 牛马圈',
     autoHideMenuBar: true,
-    // Let the pasture fill the window all the way to the top edge; the
-    // native minimize/maximize/close buttons hover over it instead of
-    // sitting on a white title bar.
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      // Transparent so the pasture texture continues behind the buttons.
-      color: '#00000000',
-      symbolColor: '#313d24',
-      height: TITLEBAR_HEIGHT,
-    },
+    // Windows keeps the full-bleed pasture with native caption buttons
+    // floating over it. macOS uses a normal title bar so the traffic lights
+    // do not cover the top-left "back to pasture" sign.
+    titleBarStyle: isMac ? 'default' : 'hidden',
+    ...(isMac
+      ? {}
+      : {
+          titleBarOverlay: {
+            // Transparent so the pasture texture continues behind the buttons.
+            color: '#00000000',
+            symbolColor: '#313d24',
+            height: TITLEBAR_HEIGHT,
+          },
+        }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,
@@ -512,7 +517,9 @@ async function start(): Promise<void> {
 
   registerIpc()
 
-  if (app.isPackaged) {
+  // Windows hides the application menu (the window has its own controls).
+  // macOS keeps the standard menu so Cmd+Q / Cmd+C / Cmd+V keep working.
+  if (app.isPackaged && process.platform !== 'darwin') {
     Menu.setApplicationMenu(null)
   }
 

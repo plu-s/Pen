@@ -73,7 +73,7 @@
 
 ## 运行
 
-需要 Node.js 22.12+（建议 24 LTS）；打包目标为 Windows 10/11 x64。
+需要 Node.js 22.12+（建议 24 LTS）；打包目标为 Windows 10/11 x64 与 macOS（Apple Silicon / Intel）。macOS 包需要在 macOS 上构建。
 
 ```bash
 npm install
@@ -85,23 +85,28 @@ npm run typecheck
 构建与打包：
 
 ```bash
-npm run build      # 构建 main / preload / renderer 到 out/
-npm run package    # 生成 Windows 便携版到 release/
+npm run build        # 构建 main / preload / renderer 到 out/
+npm run package:win  # Windows 便携版到 release/（使用本机 Electron，可离线）
+npm run package:mac  # macOS DMG + ZIP 到 release/（需在 macOS 上执行）
 ```
 
-发布形态只有便携版：`npm run package` 会产出 `release/Pen 牛马圈-<版本>-portable.exe`。把它复制到任意可写目录即可运行；首次运行会在 exe 旁边创建 `PenData`。升级时用新 exe 替换旧 exe、保留 `PenData` 即可。没有安装版，也没有网页版；当前未配置代码签名，Windows SmartScreen 可能会给出提示。
+发布形态：
+
+- **Windows**：`npm run package:win` 产出便携版 `release/Pen 牛马圈-<版本>-portable.exe`。把它复制到任意可写目录即可运行；首次运行会在 exe 旁边创建 `PenData`。升级时用新 exe 替换旧 exe、保留 `PenData` 即可。
+- **macOS**：`npm run package:mac` 产出 `release/Pen 牛马圈-<版本>-arm64.dmg`、`-x64.dmg` 及对应 `.zip`；把 `Pen 牛马圈.app` 拖进「应用程序」。首次构建会为两种架构下载对应的 Electron（需要网络）。当前使用 ad-hoc 签名、未公证，首次启动若被 Gatekeeper 拦截，右键 →「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Pen 牛马圈.app"`。
+- 没有网页版，也没有自动更新；Windows SmartScreen 与 macOS Gatekeeper 都可能给出提示。
 
 ## 数据
 
-- 桌面应用内部维护一个文档文件：便携版在可执行文件同目录的 `PenData\ranch.json`（Chromium 的运行时缓存放在 `PenData\runtime`）。如果无法在 exe 旁建立数据目录，会退回 `%APPDATA%\Pen`。
-- 开发模式（`npm run dev`）使用 `%APPDATA%\Pen`，与便携版数据互不影响；测试或高级用法可用环境变量 `PEN_DATA_DIR` 指向别处。
+- 桌面应用内部维护一个文档文件：Windows 便携版在可执行文件同目录的 `PenData\ranch.json`（Chromium 的运行时缓存放在 `PenData\runtime`），无法在 exe 旁建立数据目录时退回 `%APPDATA%\Pen`；macOS 使用 `~/Library/Application Support/Pen/ranch.json`。
+- 开发模式（`npm run dev`）使用系统的应用数据目录（Windows `%APPDATA%\Pen`，macOS `~/Library/Application Support/Pen`），与便携版数据互不影响；测试或高级用法可用环境变量 `PEN_DATA_DIR` 指向别处。
 - 应用每次启动直接读取固定的数据文件。界面里没有任何文件选择、打开目录、更换文件或导入导出入口；用户不需要感知文件。
-- 发布时把 exe 和 `PenData` 一起复制走，就带走了整片牧场。
+- 发布时把 exe 和 `PenData` 一起复制走，就带走了整片牧场（Windows）；macOS 的数据在 `~/Library/Application Support/Pen`。
 - 文档包含：牛马圈（名字、位置、半径、种子）、牛马（标题、备注、体型、暴躁值、提醒时间、外观种子），以及声音开关、档案尺寸、滚轮提示、新手引导是否完成等设置；另有 `schemaVersion` 和 `updatedAt`，便于以后迁移。读取时会校验并丢弃损坏的圈／牛马条目。
 - 写入有约 500ms 防抖（持续编辑时最长约 3 秒必写一次），关闭窗口或刷新前再做一次同步落盘。写入先落到临时文件，再替换主文件（Windows 下先删旧文件再重命名）。
 - 应用会自动保留 `ranch.json.bak`（上一次成功写入）和 `backups/ranch-YYYYMMDD.json`（每日快照，保留最近 7 天）。主文件损坏时自动尝试 `.bak` 与每日快照（优先含牛马圈的备份）；损坏文件会被改名为 `ranch.corrupt-<时间戳>.json` 保留，不会被静默覆盖。
 - 不持久化：牛马与牧场主实时的游走位置、镜头、当前选中的牛马——启动后会重新散步，并从全景开始。
-- 无后端、无账户、无云同步；便携版删除 `PenData` 目录即可重新开始（开发模式删除 `%APPDATA%\Pen`）。JSON 是应用内部格式，运行中不要手动编辑。
+- 无后端、无账户、无云同步；Windows 便携版删除 `PenData` 目录即可重新开始，macOS 删除 `~/Library/Application Support/Pen`（开发模式同理）。JSON 是应用内部格式，运行中不要手动编辑。
 
 ## 技术
 
@@ -109,9 +114,9 @@ npm run package    # 生成 Windows 便携版到 release/
 - 桌面版由 Electron 主进程独占持久化：`renderer` 是纯内存编辑区，`preload` 通过 `contextBridge` 暴露最小 API（同步 bootstrap、自动保存、退出前同步保存），主进程负责读取、校验、临时文件替换、`.bak` 与每日快照；渲染层没有 Node 权限，也不接触文件路径
 - 领域模型与校验放在 `shared/`，主进程和渲染层共用；启动时 preload 同步注入文档，store 直接初始化，无加载闪烁
 - 生产环境使用自定义 `app://` 协议加载构建产物并附带 CSP；`contextIsolation`、`sandbox` 开启，`nodeIntegration` 关闭，禁止外部导航和新窗口；单实例运行，再次启动会聚焦已有窗口
-- 窗口不显示白色标题栏：牧场背景一直铺到窗口顶边，最小化／最大化／关闭仍用系统原生按钮透明悬浮在右上角；顶部有一条不可见的拖动区，按住顶边即可移动窗口
+- 窗口标题栏：Windows 下不显示白色标题栏，牧场背景一直铺到窗口顶边，最小化／最大化／关闭用系统原生按钮透明悬浮在右上角；macOS 使用系统标准标题栏，避免红绿灯盖住左上角内容。顶部仍有一条不可见的拖动区，按住顶边即可移动窗口
 - 牛、马、牧场主、木栏、木牌全部是手写 SVG；纸签、档案、菜单等纸面用 DOM + CSS 渐变与颗粒
-- 应用图标是手绘 SVG（左牛右马的分脸与木栏），`build/icon.svg` 为源文件，打包使用多尺寸 `build/icon.ico`；`scripts/make-ico.ps1` 可从 512×512 的 `build/icon.png` 重新生成 ICO
+- 应用图标是手绘 SVG（左牛右马的分脸与木栏），`build/icon.svg` 为源文件；Windows 打包使用多尺寸 `build/icon.ico`，macOS 由 512×512 的 `build/icon.png` 自动转换为 `.icns`；`scripts/make-ico.ps1` 可从该 PNG 重新生成 ICO
 - 数据模型是 `Animal { kind: 'cow' | 'horse', … }`：添加时随机物种，同一套行走内核驱动两种外形。牛有黑斑、棕褐、西门塔尔、红白、炭灰五种毛色，另有弯角／短角／无角、颈铃、面部白斑与可按种子微调的斑块位置；马有枣红、青灰、金鬃、乌黑、花斑五种毛色，另有鬃毛、面部白斑（花斑马带斑块）与部分个体会长出的白袜
 - 静态草地装饰（地形斑块、草簇、野花、蘑菇、落叶、蹄印、岩屑等）在启动时一次性栅格化为一张 2048×1365 的 WebP 牧场纹理，叠加在 CSS 地面渐变与颗粒之上；缩放时只变换这一张图，避免数百个 SVG 节点逐帧重绘
 - 镜头缩放使用「目标值 + requestAnimationFrame 缓动」，以光标为锚点；进入牛马圈时按围栏与圈牌的实际包围盒取景，并为左侧纸签留出安全区，靠近牧场左边缘时允许有限的越界平移；退出时保存／恢复全景视角
@@ -134,7 +139,7 @@ npm run package    # 生成 Windows 便携版到 release/
 
 - 桌面鼠标优先（滚轮、双击、拖拽、长按）；触屏未适配
 - 刻意没有传统列表和筛选：找牛马靠牧场主／Ctrl+F，事项进度用牛马的体型表达，麻烦程度用牛马的暴躁值表达，项目的体量用圈的大小表达
-- 仅 Windows 10/11 x64 便携版；不提供网页版或安装版；未签名，也没有自动更新
+- Windows 10/11 x64 便携版；macOS 提供 arm64 / x64 的 DMG 与 ZIP（ad-hoc 签名、未公证）；不提供网页版；没有自动更新
 - 单机数据，数据文件由应用自动管理，界面不提供导入导出或文件选择；没有自动云端同步
 - 提醒只在应用运行时生效：没有系统级通知、后台服务、自启动或开机唤醒；关闭期间到点的提醒会在下次打开时补放，未赶走的提醒也会再次出现
 - 提醒覆盖层在每一轮第一次出现时跟随鼠标所在显示器；同一轮展示期间留在那块屏（不会因为后续数据变化跳到另一块屏），整轮清空后下一轮再按光标位置重新定位
