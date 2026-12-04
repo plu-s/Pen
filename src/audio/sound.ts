@@ -22,7 +22,6 @@ let ambience: AmbienceBed | null = null
 
 interface AmbienceBed {
   windGain: GainNode
-  airGain: GainNode
   sources: AudioScheduledSourceNode[]
   lfos: OscillatorNode[]
   birdTimer: number
@@ -180,7 +179,7 @@ function scheduleBird(): void {
   }, delay)
 }
 
-/** A soft wind bed with a drifting upper air layer, plus far-off birds. */
+/** A soft wind bed, plus far-off birds. */
 function startAmbience(ac: AudioContext): void {
   if (ambience || !master || !noise || document.hidden) return
   const t = ac.currentTime
@@ -190,14 +189,22 @@ function startAmbience(ac: AudioContext): void {
   const wind = ac.createBufferSource()
   wind.buffer = noise
   wind.loop = true
+  // Strip the sub-bass rumble first, then shape the remaining noise into a
+  // soft breeze. Without the high-pass the low-passed noise reads as a low
+  // "rumble" that feels louder than the rest of the meadow.
+  const windHigh = ac.createBiquadFilter()
+  windHigh.type = 'highpass'
+  windHigh.frequency.value = 120
+  windHigh.Q.value = 0.7
   const windFilter = ac.createBiquadFilter()
   windFilter.type = 'lowpass'
-  windFilter.frequency.value = 420
+  windFilter.frequency.value = 520
   windFilter.Q.value = 0.7
   const windGain = ac.createGain()
   windGain.gain.setValueAtTime(0.0001, t)
-  windGain.gain.exponentialRampToValueAtTime(0.03, t + 1.8)
-  wind.connect(windFilter)
+  windGain.gain.exponentialRampToValueAtTime(0.02, t + 1.8)
+  wind.connect(windHigh)
+  windHigh.connect(windFilter)
   windFilter.connect(windGain)
   windGain.connect(master)
   wind.start(t, Math.random())
@@ -207,7 +214,7 @@ function startAmbience(ac: AudioContext): void {
   sway.type = 'sine'
   sway.frequency.value = 0.06
   const swayGain = ac.createGain()
-  swayGain.gain.value = 180
+  swayGain.gain.value = 120
   sway.connect(swayGain)
   swayGain.connect(windFilter.frequency)
   sway.start(t)
@@ -217,39 +224,13 @@ function startAmbience(ac: AudioContext): void {
   gust.type = 'sine'
   gust.frequency.value = 0.115
   const gustGain = ac.createGain()
-  gustGain.gain.value = 0.009
+  gustGain.gain.value = 0.005
   gust.connect(gustGain)
   gustGain.connect(windGain.gain)
   gust.start(t)
   lfos.push(gust)
 
-  const air = ac.createBufferSource()
-  air.buffer = noise
-  air.loop = true
-  const airFilter = ac.createBiquadFilter()
-  airFilter.type = 'bandpass'
-  airFilter.frequency.value = 1700
-  airFilter.Q.value = 0.8
-  const airGain = ac.createGain()
-  airGain.gain.setValueAtTime(0.0001, t)
-  airGain.gain.exponentialRampToValueAtTime(0.0065, t + 2.2)
-  air.connect(airFilter)
-  airFilter.connect(airGain)
-  airGain.connect(master)
-  air.start(t, Math.random())
-  sources.push(air)
-
-  const drift = ac.createOscillator()
-  drift.type = 'sine'
-  drift.frequency.value = 0.043
-  const driftGain = ac.createGain()
-  driftGain.gain.value = 320
-  drift.connect(driftGain)
-  driftGain.connect(airFilter.frequency)
-  drift.start(t)
-  lfos.push(drift)
-
-  ambience = { windGain, airGain, sources, lfos, birdTimer: 0 }
+  ambience = { windGain, sources, lfos, birdTimer: 0 }
   scheduleBird()
 }
 
@@ -268,11 +249,10 @@ function stopAmbience(): void {
   }
   if (ctx) {
     const t = ctx.currentTime
-    for (const gain of [bed.windGain.gain, bed.airGain.gain]) {
-      gain.cancelScheduledValues(t)
-      gain.setValueAtTime(Math.max(0.0001, gain.value), t)
-      gain.exponentialRampToValueAtTime(0.0001, t + 0.6)
-    }
+    const gain = bed.windGain.gain
+    gain.cancelScheduledValues(t)
+    gain.setValueAtTime(Math.max(0.0001, gain.value), t)
+    gain.exponentialRampToValueAtTime(0.0001, t + 0.6)
     for (const source of bed.sources) {
       try {
         source.stop(t + 0.65)
