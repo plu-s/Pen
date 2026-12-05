@@ -18,7 +18,10 @@ import { clamp } from '../lib/random'
 import { playCue } from '../audio/sound'
 import { getSettings, setJournalSize } from '../state/settings'
 import { useJournalReminder } from './useJournalReminder'
-import { ChecklistPaper } from './ChecklistPaper'
+import {
+  ChecklistPaper,
+  type ChecklistPaperHandle,
+} from './ChecklistPaper'
 
 const JOURNAL_MIN_WIDTH = 360
 const JOURNAL_MIN_HEIGHT = 420
@@ -51,6 +54,7 @@ export function AnimalJournal() {
   const found = journalAnimalId ? findAnimal(pens, journalAnimalId) : null
   const done = found ? isAnimalDone(found.animal) : false
   const titleRef = useRef<HTMLInputElement>(null)
+  const checklistRef = useRef<ChecklistPaperHandle>(null)
   const [journalSize, setJournalSize] = useState<JournalSize | null>(
     () => loadJournalSize(),
   )
@@ -243,11 +247,7 @@ export function AnimalJournal() {
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                     event.preventDefault()
-                    document
-                      .querySelector<HTMLInputElement>(
-                        '.journal-checklist .checklist-input',
-                      )
-                      ?.focus()
+                    checklistRef.current?.focusFirst()
                   }
                 }}
               />
@@ -273,6 +273,8 @@ export function AnimalJournal() {
 
             <div className="journal-body">
               <ChecklistPaper
+                key={found.animal.id}
+                ref={checklistRef}
                 items={found.animal.items}
                 onChange={(items) =>
                   updateAnimal(found.pen.id, found.animal.id, { items })

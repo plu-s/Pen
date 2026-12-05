@@ -2255,17 +2255,47 @@ textarea {
   font-size: 15px;
   line-height: 1.75;
   color: #40331f;
+  /* Editing is a field sized to its content, so multi-line items keep the
+     same height as the selectable text they replace. */
+  field-sizing: content;
+  resize: none;
+  overflow: hidden;
 }
 
 .checklist-input::placeholder {
   color: rgba(114, 94, 62, 0.45);
 }
 
+/* Rows rest as ordinary text so one mouse drag can select (and copy) text
+   across several items. Clicking a row swaps it for the editable field. */
+.checklist-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 2px 3px;
+  font-size: 15px;
+  line-height: 1.75;
+  color: #40331f;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.checklist-text[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: rgba(114, 94, 62, 0.45);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .checklist-row:focus-within .checklist-input {
   box-shadow: inset 0 -1px 0 rgba(120, 98, 62, 0.35);
 }
 
-.checklist-row.is-done .checklist-input {
+.checklist-row.is-done .checklist-input,
+.checklist-row.is-done .checklist-text {
   color: #8f7c5e;
   text-decoration: line-through;
   text-decoration-color: rgba(157, 84, 39, 0.5);

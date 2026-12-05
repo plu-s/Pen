@@ -1,7 +1,12 @@
 import {
+  forwardRef,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
+  useState,
+  type ClipboardEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import {
@@ -17,6 +22,11 @@ import {
   toggleItem,
 } from '../lib/checklist'
 
+export interface ChecklistPaperHandle {
+  /** Start editing the first row (Enter in the paper's title). */
+  focusFirst: () => void
+}
+
 interface ChecklistPaperProps {
   items: ChecklistItem[]
   onChange: (items: ChecklistItem[]) => void
@@ -24,45 +34,122 @@ interface ChecklistPaperProps {
   onToggle?: () => void
 }
 
+type CaretTarget = number | 'end'
+
+interface PendingFocus {
+  id: string
+  caret: CaretTarget
+}
+
+/** A press that drifts farther than this is a text selection, not a click. */
+const CLICK_DRAG_TOLERANCE = 4
+
 /**
- * The rendered checklist on the animal's paper. Rows are edited in place;
+ * Map a pointer position inside a row's read-only text to a caret offset.
+ * Clicking the empty tail of the row falls back to the end of the text.
+ */
+function caretOffsetFromPoint(
+  element: HTMLElement,
+  x: number,
+  y: number,
+): CaretTarget {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (
+      x: number,
+      y: number,
+    ) => { offsetNode: Node; offset: number } | null
+    caretRangeFromPoint?: (x: number, y: number) => Range | null
+  }
+  const position = doc.caretPositionFromPoint?.(x, y)
+  if (position) {
+    if (position.offsetNode.nodeType === Node.TEXT_NODE) {
+      return element.contains(position.offsetNode) ? position.offset : 'end'
+    }
+    return 'end'
+  }
+  const range = doc.caretRangeFromPoint?.(x, y)
+  if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
+    return element.contains(range.startContainer) ? range.startOffset : 'end'
+  }
+  return 'end'
+}
+
+/**
+ * The rendered checklist on the animal's paper. Rows rest as plain text so a
+ * single mouse drag can select (and copy) text across several items; a click
+ * on a row swaps it back to an editable field. Rows are edited in place;
  * Tab/Shift+Tab nest and unnest, Enter adds the next sibling, and an empty
  * row yields to Backspace. There is no markdown source anywhere.
  */
-export function ChecklistPaper({
-  items,
-  onChange,
-  onToggle,
-}: ChecklistPaperProps) {
-  const inputRefs = useRef(new Map<string, HTMLInputElement>())
-  const pendingFocusRef = useRef<string | null>(null)
+export const ChecklistPaper = forwardRef<
+  ChecklistPaperHandle,
+  ChecklistPaperProps
+>(function ChecklistPaper({ items, onChange, onToggle }, ref) {
+  const inputRefs = useRef(new Map<string, HTMLTextAreaElement>())
+  // The one row that is currently an editable field. Every other row is
+  // plain, selectable text — that is what lets selection span items.
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const pendingFocusRef = useRef<PendingFocus | null>(null)
+  const pressRef = useRef<{
+    id: string
+    x: number
+    y: number
+    /** Whether a text selection already existed when the press began. */
+    hadSelection: boolean
+  } | null>(null)
+
+  const beginEdit = (id: string, caret: CaretTarget = 'end') => {
+    const existing = inputRefs.current.get(id)
+    if (existing && editingId === id) {
+      // Already editing this row (e.g. the title's Enter while the first row
+      // is open): move the caret instead of waiting for a render.
+      pendingFocusRef.current = null
+      const position =
+        caret === 'end'
+          ? existing.value.length
+          : Math.min(caret, existing.value.length)
+      existing.focus()
+      existing.setSelectionRange(position, position)
+      return
+    }
+    setEditingId(id)
+    pendingFocusRef.current = { id, caret }
+  }
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusFirst() {
+        const first = items[0]
+        if (first) beginEdit(first.id)
+      },
+    }),
+    // beginEdit is recreated each render but only touches stable refs and a
+    // state setter; the row list and edit target supply the ids it needs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, editingId],
+  )
 
   useLayoutEffect(() => {
     if (items.length === 0) {
       onChange([newChecklistItem()])
       return
     }
-    const id = pendingFocusRef.current
-    if (!id) return
-    const input = inputRefs.current.get(id)
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    const input = inputRefs.current.get(pending.id)
     if (!input) return
     pendingFocusRef.current = null
+    const position =
+      pending.caret === 'end'
+        ? input.value.length
+        : Math.min(pending.caret, input.value.length)
     input.focus()
-    input.setSelectionRange(input.value.length, input.value.length)
-  }, [items, onChange])
-
-  const requestFocus = (id: string | null) => {
-    if (!id) return
-    pendingFocusRef.current = id
-    const input = inputRefs.current.get(id)
-    if (!input) return
-    pendingFocusRef.current = null
-    input.focus()
-    input.setSelectionRange(input.value.length, input.value.length)
-  }
+    input.setSelectionRange(position, position)
+  }, [items, editingId, onChange])
 
   const handleKeyDown = (
-    event: KeyboardEvent<HTMLInputElement>,
+    event: KeyboardEvent<HTMLTextAreaElement>,
     item: ChecklistItem,
   ) => {
     if (event.nativeEvent.isComposing) return
@@ -73,7 +160,7 @@ export function ChecklistPaper({
       if (item.text.trim() === '') return
       const result = insertSiblingAfter(items, item.id)
       if (!result.focusId) return
-      requestFocus(result.focusId)
+      beginEdit(result.focusId)
       onChange(result.items)
       return
     }
@@ -92,7 +179,7 @@ export function ChecklistPaper({
       event.shiftKey &&
       (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
     ) {
-      // Shift+Left/Right selects part of the current row's text. The input
+      // Shift+Left/Right selects part of the current row's text. The field
       // already implements this natively, so leave the event untouched.
       return
     }
@@ -111,18 +198,15 @@ export function ChecklistPaper({
       const target =
         items[index + (event.key === 'ArrowUp' ? -1 : 1)]
       if (!target) return
-      const input = inputRefs.current.get(target.id)
-      if (!input) return
       event.preventDefault()
-      input.focus()
-      input.setSelectionRange(input.value.length, input.value.length)
+      beginEdit(target.id)
       return
     }
     if (event.key === 'Backspace' && item.text.trim() === '') {
       const result = deleteItem(items, item.id)
       if (result.items === items) return
       event.preventDefault()
-      requestFocus(result.focusId)
+      if (result.focusId) beginEdit(result.focusId)
       onChange(result.items)
     }
   }
@@ -134,8 +218,71 @@ export function ChecklistPaper({
     onToggle?.()
   }
 
+  // Rows are one logical line each. Flatten pasted line breaks instead of
+  // letting the textarea grow a second line that the read mode would show.
+  const handlePaste = (
+    event: ClipboardEvent<HTMLTextAreaElement>,
+    item: ChecklistItem,
+  ) => {
+    const raw = event.clipboardData.getData('text/plain')
+    if (!raw) return
+    event.preventDefault()
+    const flat = raw.replace(/\r\n?|\n/g, ' ')
+    const input = event.currentTarget
+    if (!document.execCommand('insertText', false, flat)) {
+      const start = input.selectionStart
+      const end = input.selectionEnd
+      const next = (
+        input.value.slice(0, start) +
+        flat +
+        input.value.slice(end)
+      ).slice(0, ANIMAL_ITEM_TEXT_MAX)
+      onChange(setItemText(items, item.id, next))
+    }
+  }
+
+  const handleTextPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    item: ChecklistItem,
+  ) => {
+    if (event.button !== 0) return
+    pressRef.current = {
+      id: item.id,
+      x: event.clientX,
+      y: event.clientY,
+      hadSelection: window.getSelection()?.isCollapsed === false,
+    }
+  }
+
+  const handleTextPointerUp = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    item: ChecklistItem,
+  ) => {
+    const press = pressRef.current
+    pressRef.current = null
+    if (!press || press.id !== item.id || event.button !== 0) return
+    const distance = Math.hypot(
+      event.clientX - press.x,
+      event.clientY - press.y,
+    )
+    // A press that moved, or that turned a collapsed caret into a text
+    // selection, was the user selecting text. Leave every row as selectable
+    // text so one drag can keep spanning items.
+    if (distance > CLICK_DRAG_TOLERANCE) return
+    if (!press.hadSelection && window.getSelection()?.isCollapsed === false) {
+      return
+    }
+    beginEdit(
+      item.id,
+      caretOffsetFromPoint(event.currentTarget, event.clientX, event.clientY),
+    )
+  }
+
   const rows: ReactNode[] = items.map((item, index) => {
     const empty = item.text.trim() === ''
+    const editing = item.id === editingId
+    const placeholder =
+      index === items.length - 1 ? '写一件要办的事' : '再记一条'
     return (
       <div
         key={item.id}
@@ -152,32 +299,45 @@ export function ChecklistPaper({
           disabled={empty}
           onClick={() => handleToggle(item)}
         />
-        <input
-          ref={(element) => {
-            if (element) inputRefs.current.set(item.id, element)
-            else inputRefs.current.delete(item.id)
-          }}
-          className="checklist-input"
-          value={item.text}
-          placeholder={
-            index === items.length - 1
-              ? '写一件要办的事'
-              : '再记一条'
-          }
-          maxLength={ANIMAL_ITEM_TEXT_MAX}
-          spellCheck={false}
-          aria-label={`第 ${index + 1} 条草料`}
-          onChange={(event) =>
-            onChange(setItemText(items, item.id, event.target.value))
-          }
-          onBlur={(event) => {
-            const trimmed = event.target.value.trim()
-            if (trimmed !== event.target.value) {
-              onChange(setItemText(items, item.id, trimmed))
+        {editing ? (
+          <textarea
+            ref={(element) => {
+              if (element) inputRefs.current.set(item.id, element)
+              else inputRefs.current.delete(item.id)
+            }}
+            className="checklist-input"
+            value={item.text}
+            rows={1}
+            placeholder={placeholder}
+            maxLength={ANIMAL_ITEM_TEXT_MAX}
+            spellCheck={false}
+            aria-label={`第 ${index + 1} 条草料`}
+            onChange={(event) =>
+              onChange(setItemText(items, item.id, event.target.value))
             }
-          }}
-          onKeyDown={(event) => handleKeyDown(event, item)}
-        />
+            onBlur={(event) => {
+              const trimmed = event.target.value.trim()
+              if (trimmed !== event.target.value) {
+                onChange(setItemText(items, item.id, trimmed))
+              }
+              setEditingId((current) =>
+                current === item.id ? null : current,
+              )
+            }}
+            onKeyDown={(event) => handleKeyDown(event, item)}
+            onPaste={(event) => handlePaste(event, item)}
+          />
+        ) : (
+          <div
+            className="checklist-text"
+            data-empty={empty ? 'true' : 'false'}
+            data-placeholder={placeholder}
+            onPointerDown={(event) => handleTextPointerDown(event, item)}
+            onPointerUp={(event) => handleTextPointerUp(event, item)}
+          >
+            {item.text}
+          </div>
+        )}
       </div>
     )
   })
@@ -187,4 +347,4 @@ export function ChecklistPaper({
       {rows}
     </div>
   )
-}
+})

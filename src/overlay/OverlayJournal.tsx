@@ -7,7 +7,10 @@ import { ANIMAL_TITLE_MAX } from '@shared/ranch'
 import type { AnimalArchive, AnimalArchivePatch } from '@shared/protocol'
 import { formatWhen } from '../lib/time'
 import { useJournalReminder } from '../ui/useJournalReminder'
-import { ChecklistPaper } from '../ui/ChecklistPaper'
+import {
+  ChecklistPaper,
+  type ChecklistPaperHandle,
+} from '../ui/ChecklistPaper'
 
 interface OverlayJournalProps {
   animalId: string
@@ -24,6 +27,7 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
   const [missing, setMissing] = useState(false)
 
   const titleRef = useRef<HTMLInputElement>(null)
+  const checklistRef = useRef<ChecklistPaperHandle>(null)
   const focusedOnceRef = useRef(false)
   /**
    * Ordering guard against the full-state echo. Every edit carries a rising
@@ -165,11 +169,7 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  document
-                    .querySelector<HTMLInputElement>(
-                      '.journal-checklist .checklist-input',
-                    )
-                    ?.focus()
+                  checklistRef.current?.focusFirst()
                 }
               }}
             />
@@ -187,6 +187,8 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
 
           <div className="journal-body">
             <ChecklistPaper
+              key={archive.animalId}
+              ref={checklistRef}
               items={archive.items}
               onChange={(items) => applyPatch({ items })}
             />
