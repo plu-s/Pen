@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -126,7 +126,92 @@ describe('RanchRepository', () => {
     const bootstrap = await new RanchRepository(dir).initialize()
     expect(bootstrap.document.pens).toEqual([])
     expect(bootstrap.warning).toContain('旧版本')
+    expect(bootstrap.warning).toContain('ranch-v1-backup.json')
+    expect(await penName(join(dir, 'ranch-v1-backup.json'))).toBe('旧圈')
     expect(await penName(join(dir, 'ranch.json.bak'))).toBe('旧圈')
+    expect(await penName(join(dir, 'ranch.json'))).toBe('')
+  })
+
+  it('keeps the v1 file in place when no backup copy succeeds', async () => {
+    const { dir } = await makeRepository()
+    const legacy = {
+      ...documentNamed('旧圈'),
+      schemaVersion: 1,
+    }
+    await writeFile(
+      join(dir, 'ranch.json'),
+      JSON.stringify(legacy),
+      'utf8',
+    )
+    // Both copy destinations are occupied by directories, so every copyFile
+    // fails: the original file must survive the reset attempt untouched.
+    await mkdir(join(dir, 'ranch-v1-backup.json'))
+    await mkdir(join(dir, 'ranch.json.bak'))
+    const bootstrap = await new RanchRepository(dir).initialize()
+    expect(bootstrap.document.pens).toEqual([])
+    expect(bootstrap.warning).toContain('备份写入失败')
+    expect(await penName(join(dir, 'ranch.json'))).toBe('旧圈')
+  })
+
+  it('falls back to the .bak copy when the durable backup cannot be written', async () => {
+    const { dir } = await makeRepository()
+    const legacy = {
+      ...documentNamed('旧圈'),
+      schemaVersion: 1,
+    }
+    await writeFile(
+      join(dir, 'ranch.json'),
+      JSON.stringify(legacy),
+      'utf8',
+    )
+    await mkdir(join(dir, 'ranch-v1-backup.json'))
+    const bootstrap = await new RanchRepository(dir).initialize()
+    expect(bootstrap.warning).toContain('旧版本')
+    expect(await penName(join(dir, 'ranch.json.bak'))).toBe('旧圈')
+    expect(await penName(join(dir, 'ranch.json'))).toBe('')
+  })
+
+  it('treats an invalid schema version as corruption, not a legacy reset', async () => {
+    const { dir } = await makeRepository()
+    const invalid = {
+      ...documentNamed('坏档'),
+      schemaVersion: 0,
+    }
+    await writeFile(
+      join(dir, 'ranch.json'),
+      JSON.stringify(invalid),
+      'utf8',
+    )
+    const bootstrap = await new RanchRepository(dir).initialize()
+    expect(bootstrap.document.pens).toEqual([])
+    expect(bootstrap.warning).toContain('损坏')
+    const quarantined = (await readdir(dir)).filter((name) =>
+      name.startsWith('ranch.corrupt-'),
+    )
+    expect(quarantined).toHaveLength(1)
+  })
+
+  it('ignores v1 backups when recovering a corrupt main file', async () => {
+    const { dir } = await makeRepository()
+    const legacy = {
+      ...documentNamed('旧圈'),
+      schemaVersion: 1,
+    }
+    await writeFile(
+      join(dir, 'ranch.json.bak'),
+      JSON.stringify(legacy),
+      'utf8',
+    )
+    await writeFile(join(dir, 'ranch.json'), '{broken', 'utf8')
+    const bootstrap = await new RanchRepository(dir).initialize()
+    // A v1 backup cannot be restored by this build; recovery must not claim
+    // success with it, and the corrupt file stays quarantined.
+    expect(bootstrap.document.pens).toEqual([])
+    expect(bootstrap.warning).toContain('损坏')
+    const quarantined = (await readdir(dir)).filter((name) =>
+      name.startsWith('ranch.corrupt-'),
+    )
+    expect(quarantined).toHaveLength(1)
   })
 
   it('writes synchronously for shutdown paths', async () => {

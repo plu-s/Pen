@@ -179,6 +179,25 @@ describe('ranch document', () => {
     expect(items[4].text).toHaveLength(ANIMAL_ITEM_TEXT_MAX)
   })
 
+  it('keeps de-duplicated item ids inside the 200-char IPC budget', () => {
+    const document = documentWithPen()
+    const longId = 'x'.repeat(200)
+    document.pens[0].animals[0].items = [
+      item(longId, '甲', true),
+      item(longId, '乙', true),
+      item(longId, '丙', true),
+    ]
+    const result = normalizeDocument(
+      JSON.parse(JSON.stringify(document)),
+    )
+    const items = result.document.pens[0].animals[0].items
+    expect(items).toHaveLength(3)
+    expect(new Set(items.map((entry) => entry.id)).size).toBe(3)
+    for (const entry of items) {
+      expect(entry.id.length).toBeLessThanOrEqual(200)
+    }
+  })
+
   it('clears a checked row when its text is blank', () => {
     const document = documentWithPen()
     document.pens[0].animals[0].items = [

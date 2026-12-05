@@ -198,18 +198,26 @@ export interface ArchiveOpenRequest {
   animalId: string
 }
 
-/** Overlay → main process: an edit of the currently open archive. */
+/**
+ * Overlay → main process: an edit of the currently open archive. `seq`
+ * numbers the overlay's edits so the echoed state can be ordered against
+ * them: an echo whose `ackedSeq` is lower than the latest edit is stale and
+ * must not clobber the local document.
+ */
 export interface ArchiveEditRequest {
   animalId: string
+  seq: number
   patch: AnimalArchivePatch
 }
 
 /**
  * The archive's current contents. `archive` is null when the animal no
- * longer exists in the ranch.
+ * longer exists in the ranch. `ackedSeq` counts how many of the overlay's
+ * numbered edits the pasture store has already applied.
  */
 export interface ArchiveStatePayload {
   animalId: string
+  ackedSeq: number
   archive: AnimalArchive | null
 }
 

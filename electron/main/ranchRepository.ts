@@ -71,6 +71,8 @@ export class RanchRepository {
   readonly dataPath: string
   private readonly backupPath: string
   private readonly backupDir: string
+  /** Durable copy of a pre-v2 ranch, written once when it is reset. */
+  private readonly legacyBackupPath: string
   private queue: Promise<void> = Promise.resolve()
   private lastDocument: RanchDocument | null = null
 
@@ -78,6 +80,7 @@ export class RanchRepository {
     this.dataPath = join(baseDir, 'ranch.json')
     this.backupPath = join(baseDir, 'ranch.json.bak')
     this.backupDir = join(baseDir, 'backups')
+    this.legacyBackupPath = join(baseDir, 'ranch-v1-backup.json')
   }
 
   /** Read (or create, or recover) the document before the window opens. */
@@ -98,16 +101,22 @@ export class RanchRepository {
     }
 
     // The checklist refactor dropped the old notes/scale model. Rather than
-    // migrate it, start from an empty pasture; writing immediately rotates
-    // the old ranch into `ranch.json.bak` so it is not lost.
+    // migrate it, start from an empty pasture — but only once the old bytes
+    // are safely copied aside. A failed copy keeps the file in place; the
+    // session then runs from an empty document in memory and the first
+    // successful save performs the backup.
     const version = readSchemaVersion(raw)
-    if (version !== null && version < RANCH_SCHEMA_VERSION) {
+    if (version !== null && version >= 1 && version < RANCH_SCHEMA_VERSION) {
       const document = emptyDocument()
-      await this.writeDocumentFile(document)
+      const preserved = await this.preserveLegacyFile()
+      if (preserved) {
+        await this.writeDocumentFile(document)
+      }
       return {
         document,
-        warning:
-          '旧版本牧场数据不再兼容，已从空牧场开始（原数据保留在备份中）',
+        warning: preserved
+          ? '旧版本牧场数据不再兼容，已从空牧场开始（原数据备份在 ranch-v1-backup.json）'
+          : '旧版本牧场数据不再兼容，已从空牧场开始（备份写入失败，原数据仍保留在 ranch.json）',
       }
     }
 
@@ -188,9 +197,39 @@ export class RanchRepository {
 
   private async readDocumentFile(path: string): Promise<RanchDocument | null> {
     try {
-      return this.parse(await readFile(path, 'utf8'))
+      const raw = await readFile(path, 'utf8')
+      // Backups from before a schema bump cannot be loaded by this build;
+      // treat them as absent so recovery never reports an empty v1 file as a
+      // successful restore. The durable `ranch-v1-backup.json` copy keeps
+      // those bytes for manual recovery.
+      const version = readSchemaVersion(raw)
+      if (version !== null && version < RANCH_SCHEMA_VERSION) return null
+      return this.parse(raw)
     } catch {
       return null
+    }
+  }
+
+  /**
+   * Copy a legacy-ranch main file aside before the reset overwrites it. The
+   * durable `ranch-v1-backup.json` copy outlives the `.bak` rotation (the
+   * first ordinary save overwrites `.bak` with current data); if even that
+   * fails, fall back to the plain `.bak` copy. Returns false only when the
+   * old bytes could not be preserved anywhere — the caller then leaves the
+   * original file untouched.
+   */
+  private async preserveLegacyFile(): Promise<boolean> {
+    try {
+      await copyFile(this.dataPath, this.legacyBackupPath)
+      return true
+    } catch {
+      // fall through to the .bak copy
+    }
+    try {
+      await copyFile(this.dataPath, this.backupPath)
+      return true
+    } catch {
+      return false
     }
   }
 

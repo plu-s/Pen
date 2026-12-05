@@ -151,7 +151,13 @@ export function normalizeChecklistItems(raw: unknown): ChecklistItem[] {
       typeof source.id === 'string' && source.id.length > 0
         ? source.id.slice(0, 200)
         : `item-${index}`
-    while (seen.has(id)) id = `${id}-${index}`
+    // Keep even the de-duplicated id inside the 200-char budget the IPC
+    // layer enforces, so a loaded row can always cross it unchanged.
+    for (let disambiguator = 1; seen.has(id) || id.length > 200; ) {
+      const suffix = `-${index}-${disambiguator}`
+      id = `${id.slice(0, 200 - suffix.length)}${suffix}`
+      disambiguator += 1
+    }
     const text =
       typeof source.text === 'string'
         ? source.text.slice(0, ANIMAL_ITEM_TEXT_MAX)

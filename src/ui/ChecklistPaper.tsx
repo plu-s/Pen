@@ -9,7 +9,6 @@ import {
   type ChecklistItem,
 } from '@shared/ranch'
 import {
-  appendItem,
   deleteItem,
   insertSiblingAfter,
   newChecklistItem,
@@ -135,13 +134,6 @@ export function ChecklistPaper({
     onToggle?.()
   }
 
-  const handleAdd = () => {
-    const result = appendItem(items)
-    if (!result.focusId) return
-    requestFocus(result.focusId)
-    onChange(result.items)
-  }
-
   const rows: ReactNode[] = items.map((item, index) => {
     const empty = item.text.trim() === ''
     return (
@@ -169,7 +161,7 @@ export function ChecklistPaper({
           value={item.text}
           placeholder={
             index === items.length - 1
-              ? '写一件要办的事，回车继续'
+              ? '写一件要办的事'
               : '再记一条'
           }
           maxLength={ANIMAL_ITEM_TEXT_MAX}
@@ -193,9 +185,6 @@ export function ChecklistPaper({
   return (
     <div className="journal-checklist" role="group" aria-label="草料清单">
       {rows}
-      <button type="button" className="checklist-add" onClick={handleAdd}>
-        ＋ 加一条
-      </button>
     </div>
   )
 }

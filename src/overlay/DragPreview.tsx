@@ -16,23 +16,62 @@ export function DragPreview() {
   const [preview, setPreview] = useState<DragPreviewBeast | null>(null)
   const [leaving, setLeaving] = useState(false)
   const lingerTimerRef = useRef<number | undefined>(undefined)
+  /** The newest pose, whether or not React has rendered it yet. */
+  const poseRef = useRef<DragPreviewBeast | null>(null)
+  const leavingRef = useRef(false)
+  const beastRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const unsubscribe = window.penOverlay?.onDragPreview((update) => {
       window.clearTimeout(lingerTimerRef.current)
       lingerTimerRef.current = undefined
       if (update.active) {
-        setPreview(update)
-        setLeaving(false)
+        const previous = poseRef.current
+        // Only a change in the beast's look (or reappearing after a linger)
+        // needs a React render; pure pointer movement is written straight to
+        // the element, the way the stage animals move. A render per
+        // pointermove would do nothing but churn.
+        const lookChanged =
+          leavingRef.current ||
+          !previous ||
+          previous.animalId !== update.animalId ||
+          previous.kind !== update.kind ||
+          previous.seed !== update.seed ||
+          previous.temper !== update.temper ||
+          previous.done !== update.done ||
+          previous.width !== update.width ||
+          previous.height !== update.height ||
+          previous.facing !== update.facing ||
+          previous.outside !== update.outside
+        if (lookChanged) {
+          setPreview(update)
+        } else if (previous.x !== update.x || previous.y !== update.y) {
+          beastRef.current?.style.setProperty(
+            'transform',
+            `translate3d(${update.x - window.screenX}px, ${
+              update.y - window.screenY
+            }px, 0) translate(-50%, -50%)`,
+          )
+        }
+        poseRef.current = update
+        if (leavingRef.current) {
+          leavingRef.current = false
+          setLeaving(false)
+        }
         return
       }
       // The release snapshot and the normal grazing beast arrive right
       // after this; hold the pose briefly so the handoff does not flicker.
+      // Sync the state to the newest pose first — direct transform writes
+      // never reached the state, and the lingering copy must not jump back.
+      if (poseRef.current) setPreview(poseRef.current)
+      leavingRef.current = true
       setLeaving(true)
       lingerTimerRef.current = window.setTimeout(() => {
         lingerTimerRef.current = undefined
         setPreview(null)
         setLeaving(false)
+        poseRef.current = null
       }, LINGER_MS)
     })
     return () => {
@@ -53,6 +92,7 @@ export function DragPreview() {
 
   return (
     <div
+      ref={beastRef}
       className={`drag-preview-beast animal animal-kind-${preview.kind} ${variantClass}${
         preview.done ? ' is-done' : ''
       }${leaving ? ' is-leaving' : ''}`}

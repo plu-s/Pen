@@ -52,6 +52,13 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
   if (!isRecord(value)) return null
   const animalId = readAnimalId(value)
   if (!animalId || !isRecord(value.patch)) return null
+  if (
+    typeof value.seq !== 'number' ||
+    !Number.isInteger(value.seq) ||
+    value.seq < 1
+  ) {
+    return null
+  }
   const patch: ArchiveEditRequest['patch'] = {}
   const source = value.patch
   if ('title' in source) {
@@ -73,7 +80,7 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
     }
     patch.reminderAt = source.reminderAt
   }
-  return { animalId, patch }
+  return { animalId, seq: value.seq, patch }
 }
 
 const api: PenDesktopApi = {

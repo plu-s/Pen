@@ -55,6 +55,19 @@ export function toggleItem(
   return changed ? next : items
 }
 
+/**
+ * Index just past one row's subtree: the row itself plus the contiguous run
+ * of deeper rows after it. Once a row of the same-or-shallower level
+ * appears, the subtree is over and everything after it belongs to another
+ * family — operations on this row must never touch those rows.
+ */
+function subtreeEnd(items: ChecklistItem[], index: number): number {
+  const level = items[index].level
+  let end = index + 1
+  while (end < items.length && items[end].level > level) end += 1
+  return end
+}
+
 /** Insert a same-level row after the item's whole subtree. */
 export function insertSiblingAfter(
   items: ChecklistItem[],
@@ -64,12 +77,8 @@ export function insertSiblingAfter(
   if (index < 0 || items.length >= ANIMAL_ITEMS_MAX) {
     return { items, focusId: null }
   }
-  const item = items[index]
-  let insertAt = index + 1
-  while (insertAt < items.length && items[insertAt].level > item.level) {
-    insertAt += 1
-  }
-  const sibling = newChecklistItem(item.level)
+  const insertAt = subtreeEnd(items, index)
+  const sibling = newChecklistItem(items[index].level)
   return {
     items: [
       ...items.slice(0, insertAt),
@@ -78,18 +87,6 @@ export function insertSiblingAfter(
     ],
     focusId: sibling.id,
   }
-}
-
-/** Append a new top-level row (the mouse "add" affordance). */
-export function appendItem(items: ChecklistItem[]): {
-  items: ChecklistItem[]
-  focusId: string | null
-} {
-  if (items.length >= ANIMAL_ITEMS_MAX) {
-    return { items, focusId: null }
-  }
-  const item = newChecklistItem(0)
-  return { items: [...items, item], focusId: item.id }
 }
 
 /**
@@ -107,12 +104,10 @@ export function deleteItem(
   if (items.length === 1) return { items, focusId: null }
 
   const next: ChecklistItem[] = []
+  const end = subtreeEnd(items, index)
   items.forEach((candidate, candidateIndex) => {
     if (candidateIndex === index) return
-    if (
-      candidateIndex > index &&
-      candidate.level > item.level
-    ) {
+    if (candidateIndex > index && candidateIndex < end) {
       next.push({
         ...candidate,
         level: clamp(candidate.level - 1, 0, CHECKLIST_MAX_LEVEL),
@@ -121,11 +116,6 @@ export function deleteItem(
     }
     next.push(candidate)
   })
-
-  if (next.length === 0) {
-    const replacement = newChecklistItem(0)
-    return { items: [replacement], focusId: replacement.id }
-  }
   const focusId = next[Math.max(0, index - 1)].id
   return { items: next, focusId }
 }
@@ -152,14 +142,15 @@ export function shiftItemLevel(
   )
   const effective = target - item.level
   if (effective === 0) return items
+  const end = subtreeEnd(items, index)
   if (effective > 0) {
     if (index === 0) return items
     if (target > items[index - 1].level + 1) return items
     // Descendants must still fit under the maximum level.
-    for (let cursor = index + 1; cursor < items.length; cursor += 1) {
-      const candidate = items[cursor]
-      if (candidate.level <= item.level) break
-      if (candidate.level + effective > CHECKLIST_MAX_LEVEL) return items
+    for (let cursor = index + 1; cursor < end; cursor += 1) {
+      if (items[cursor].level + effective > CHECKLIST_MAX_LEVEL) {
+        return items
+      }
     }
   }
 
@@ -167,7 +158,7 @@ export function shiftItemLevel(
     if (candidateIndex === index) {
       return { ...candidate, level: target }
     }
-    if (candidateIndex > index && candidate.level > item.level) {
+    if (candidateIndex > index && candidateIndex < end) {
       return {
         ...candidate,
         level: clamp(

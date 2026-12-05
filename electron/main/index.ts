@@ -294,8 +294,15 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
   if (typeof item.animalId !== 'string' || item.animalId.length === 0) {
     return null
   }
+  if (
+    typeof item.ackedSeq !== 'number' ||
+    !Number.isInteger(item.ackedSeq) ||
+    item.ackedSeq < 0
+  ) {
+    return null
+  }
   if (item.archive === null) {
-    return { animalId: item.animalId, archive: null }
+    return { animalId: item.animalId, ackedSeq: item.ackedSeq, archive: null }
   }
   if (!item.archive || typeof item.archive !== 'object') return null
   const raw = item.archive as Record<string, unknown>
@@ -340,7 +347,7 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
     done: raw.done,
     draft: raw.draft,
   }
-  return { animalId: item.animalId, archive }
+  return { animalId: item.animalId, ackedSeq: item.ackedSeq, archive }
 }
 
 function sanitizeDragPreview(value: unknown): DragPreviewUpdate | null {
@@ -472,6 +479,7 @@ function createOverlayWindow(): void {
     if (overlayWindow !== win) return
     overlayWindow = null
     overlayReady = false
+    dragPreview = null
     if (archiveOpenId !== null) {
       archiveOpenId = null
       sendToMain(IPC_CHANNELS.archiveClosed)
@@ -540,8 +548,26 @@ function destroyOverlayWindow(): void {
   const win = overlayWindow
   overlayWindow = null
   overlayReady = false
+  // A carried beast cannot outlive the stage it is drawn on; forgetting it
+  // here would pin the next stage with a ghost preview forever.
+  dragPreview = null
   resetOverlayArchive()
   if (win && !win.isDestroyed()) win.destroy()
+}
+
+/**
+ * Drop a stale carried-beast state. The renderer streams the preview only
+ * while it is alive: a reload, a crash, or the main window closing mid-drag
+ * means the ending `{active:false}` never arrives, and without this reset
+ * the frozen preview would block every later teardown.
+ */
+function clearDragPreview(): void {
+  if (!dragPreview) return
+  dragPreview = null
+  sendOverlayDragPreview()
+  if (currentReminders.length === 0 && archiveOpenId === null) {
+    scheduleOverlayTeardown()
+  }
 }
 
 /** Give the stage a moment to fade the last beast, then end the cycle. */
@@ -618,6 +644,29 @@ function sendOverlayDragPreview(): void {
 }
 
 /**
+ * Move the stage to the display the carried beast is on. The stage is pinned
+ * to one display for a whole reminder round, but a drag out of the app window
+ * must follow the pointer across displays — otherwise the preview is clipped
+ * by the old display's bounds and the beast would land on the wrong screen.
+ * An open on-screen archive is never moved: the paper stays under the user's
+ * hands while it is being edited.
+ */
+function ensureOverlayOnDisplay(x: number, y: number): void {
+  const win = overlayWindow
+  if (!win || win.isDestroyed() || archiveOpenId !== null) return
+  const target = screen.getDisplayNearestPoint({ x, y })
+  const current = screen.getDisplayMatching(win.getBounds())
+  if (target.id === current.id) return
+  const { x: nextX, y: nextY, width, height } = target.workArea
+  win.setBounds({
+    x: Math.round(nextX),
+    y: Math.round(nextY),
+    width: Math.round(width),
+    height: Math.round(height),
+  })
+}
+
+/**
  * Keep a carried beast visible after it leaves the app window: warm the
  * overlay at drag start, then show it and stream the beast while the pointer
  * is outside. The overlay never takes focus, so the drag keeps going.
@@ -638,6 +687,7 @@ function applyDragPreview(update: DragPreviewUpdate): void {
   }
   if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
   if (overlayReady) {
+    if (update.outside) ensureOverlayOnDisplay(update.x, update.y)
     sendOverlayDragPreview()
     if (update.outside) showOverlayWindow()
   }
@@ -759,14 +809,22 @@ function registerIpc(): void {
 
 function readArchiveEdit(value: unknown): {
   animalId: string
+  seq: number
   patch: AnimalArchivePatch
 } | null {
   if (!value || typeof value !== 'object') return null
   const item = value as Record<string, unknown>
   const animalId = readAnimalId(value)
   if (!animalId) return null
+  if (
+    typeof item.seq !== 'number' ||
+    !Number.isInteger(item.seq) ||
+    item.seq < 1
+  ) {
+    return null
+  }
   const patch = sanitizeArchivePatch(item.patch)
-  return patch ? { animalId, patch } : null
+  return patch ? { animalId, seq: item.seq, patch } : null
 }
 
 /** Height of the native caption buttons overlaid on the pasture. */
@@ -818,6 +876,16 @@ function createWindow(): void {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()
+  })
+
+  // A mid-drag reload or renderer crash means the ending `{active:false}`
+  // never arrives; forget the preview so it cannot pin the stage open or
+  // reappear as a ghost on the next stage.
+  mainWindow.webContents.on('did-start-loading', () => {
+    clearDragPreview()
+  })
+  mainWindow.webContents.on('render-process-gone', () => {
+    clearDragPreview()
   })
 
   mainWindow.on('closed', () => {

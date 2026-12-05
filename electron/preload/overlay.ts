@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { IPC_CHANNELS } from '@shared/protocol'
 import type {
   ArchiveEditRequest,
   ArchiveStatePayload,
@@ -8,17 +9,6 @@ import type {
   ReminderView,
 } from '@shared/protocol'
 
-// Kept as literals so this sandboxed preload stays a single self-contained
-// file (a shared chunk would not be loadable inside the sandbox).
-const OVERLAY_STATE = 'pen:overlay-state'
-const OVERLAY_REMOVAL = 'pen:overlay-removal'
-const OVERLAY_INTERACTIVE = 'pen:overlay-interactive'
-const OVERLAY_ARCHIVE_OPEN = 'pen:overlay-archive-open'
-const OVERLAY_ARCHIVE_CLOSE = 'pen:overlay-archive-close'
-const OVERLAY_ARCHIVE_EDIT = 'pen:overlay-archive-edit'
-const OVERLAY_ARCHIVE_STATE = 'pen:overlay-archive-state'
-const OVERLAY_DRAG_PREVIEW = 'pen:overlay-drag-preview'
-
 /**
  * The overlay is a transparent stage, not the data owner. It receives
  * snapshots and only reports removals/edits/interaction back to the main
@@ -27,7 +17,7 @@ const OVERLAY_DRAG_PREVIEW = 'pen:overlay-drag-preview'
 let latest: ReminderView[] = []
 const reminderListeners = new Set<(reminders: ReminderView[]) => void>()
 
-ipcRenderer.on(OVERLAY_STATE, (_event, value) => {
+ipcRenderer.on(IPC_CHANNELS.overlayState, (_event, value) => {
   if (!Array.isArray(value)) return
   latest = value as ReminderView[]
   for (const listener of reminderListeners) listener(latest)
@@ -36,7 +26,7 @@ ipcRenderer.on(OVERLAY_STATE, (_event, value) => {
 let latestArchive: ArchiveStatePayload | null = null
 const archiveListeners = new Set<(state: ArchiveStatePayload) => void>()
 
-ipcRenderer.on(OVERLAY_ARCHIVE_STATE, (_event, value) => {
+ipcRenderer.on(IPC_CHANNELS.overlayArchiveState, (_event, value) => {
   if (!value || typeof value !== 'object') return
   latestArchive = value as ArchiveStatePayload
   for (const listener of archiveListeners) listener(latestArchive)
@@ -47,7 +37,7 @@ const dragPreviewListeners = new Set<
   (update: DragPreviewUpdate) => void
 >()
 
-ipcRenderer.on(OVERLAY_DRAG_PREVIEW, (_event, value) => {
+ipcRenderer.on(IPC_CHANNELS.overlayDragPreview, (_event, value) => {
   if (!value || typeof value !== 'object') return
   if (typeof (value as { active?: unknown }).active !== 'boolean') return
   latestDragPreview = value as DragPreviewUpdate
@@ -65,19 +55,19 @@ const api: PenOverlayApi = {
     }
   },
   removeBeast(removal: OverlayRemoval): void {
-    ipcRenderer.send(OVERLAY_REMOVAL, removal)
+    ipcRenderer.send(IPC_CHANNELS.overlayRemoval, removal)
   },
   setInteractive(interactive: boolean): void {
-    ipcRenderer.send(OVERLAY_INTERACTIVE, interactive)
+    ipcRenderer.send(IPC_CHANNELS.overlayInteractive, interactive)
   },
   openArchive(animalId: string): void {
-    ipcRenderer.send(OVERLAY_ARCHIVE_OPEN, { animalId })
+    ipcRenderer.send(IPC_CHANNELS.overlayArchiveOpen, { animalId })
   },
   closeArchive(): void {
-    ipcRenderer.send(OVERLAY_ARCHIVE_CLOSE)
+    ipcRenderer.send(IPC_CHANNELS.overlayArchiveClose)
   },
   editArchive(request: ArchiveEditRequest): void {
-    ipcRenderer.send(OVERLAY_ARCHIVE_EDIT, request)
+    ipcRenderer.send(IPC_CHANNELS.overlayArchiveEdit, request)
   },
   onArchiveState(
     listener: (state: ArchiveStatePayload) => void,

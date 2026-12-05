@@ -603,6 +603,12 @@ export const AnimalView = memo(function AnimalView({
   const beginTemperHold = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation()
     if (event.button !== 0) return
+    // A second pointer (touch + mouse, or a second finger) must not hijack
+    // an ongoing press: it would steal the capture and strand the first
+    // gesture mid-drag.
+    const active =
+      pressRef.current ?? dragStartRef.current ?? holdRef.current
+    if (active && active.pointerId !== event.pointerId) return
     const pointerId = event.pointerId
     const startedAt = performance.now()
     const current = agentRef.current
@@ -747,6 +753,10 @@ export const AnimalView = memo(function AnimalView({
         sendDragPreview(event, agentRef.current?.facing ?? 1)
       }
       desktopApi?.setDragPreview({ active: false })
+      // The animal snaps home, so a re-press lands on the same body spot the
+      // first press used; the OS would pair them into a double-click and pop
+      // the journal open. Mirror the overlay stage's guard.
+      suppressOpenRef.current = performance.now() + 300
     }
     dragPreviewSetupRef.current = null
     wrapRef.current?.classList.remove('is-dragging')

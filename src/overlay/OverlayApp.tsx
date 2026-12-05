@@ -157,6 +157,8 @@ export function OverlayApp() {
   const dragRef = useRef<BeastDrag | null>(null)
   /** A drag must not turn its trailing clicks into a double-click open. */
   const suppressOpenRef = useRef(0)
+  /** Last observed pointer position, for re-arming without a fresh move. */
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
   /** Which grazing beasts currently carry a transient bubble. */
   const [speakingKeys, setSpeakingKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -372,11 +374,31 @@ export function OverlayApp() {
 
   function closeArchive() {
     setArchiveAnimalId(null)
-    // The main process turns click-through back on when the archive closes;
-    // keep the renderer's mirror in sync so the next hover can re-arm.
-    interactiveRef.current = false
-    window.penOverlay?.setInteractive(false)
+    // The paper's full-screen backdrop unmounts with it; re-arming the stage
+    // (rather than forcing click-through off) happens in the effect below,
+    // once the backdrop no longer covers the beast under the pointer.
   }
+
+  /**
+   * After the paper unmounts, re-evaluate the stage under the last known
+   * pointer position. Waiting for the next mousemove would leave a
+   * stationary pointer click-through: a click on the beast right after
+   * closing the paper would fall through to the desktop.
+   */
+  useEffect(() => {
+    if (archiveAnimalId !== null) return
+    const point = lastPointerRef.current
+    if (!point) return
+    const target = document.elementFromPoint(point.x, point.y)
+    const next = Boolean(
+      target?.closest('.reminder-art, .reminder-bubble'),
+    )
+    if (next === interactiveRef.current) return
+    interactiveRef.current = next
+    window.penOverlay?.setInteractive(next)
+    // The archive id is the only dependency: the paper DOM must be gone
+    // before elementFromPoint can see the beast underneath.
+  }, [archiveAnimalId])
 
   function beginBeastDrag(
     event: ReactPointerEvent<HTMLDivElement>,
@@ -873,6 +895,7 @@ export function OverlayApp() {
       window.penOverlay?.setInteractive(next)
     }
     const onMove = (event: MouseEvent) => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY }
       if (archiveOpenRef.current) {
         // The archive's full-screen backdrop owns the pointer so a click on
         // empty space can dismiss it. Keep the stage armed even when the

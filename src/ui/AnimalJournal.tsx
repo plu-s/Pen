@@ -2,9 +2,9 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ANIMAL_TITLE_MAX } from '@shared/ranch'
@@ -14,17 +14,10 @@ import {
   useFieldStore,
 } from '../state/store'
 import { formatWhen } from '../lib/time'
-import {
-  formatReminderAt,
-  inHours,
-  parseDateTimeLocalValue,
-  toDateTimeLocalValue,
-  tomorrowSameTime,
-} from '../lib/reminder'
 import { clamp } from '../lib/random'
 import { playCue } from '../audio/sound'
 import { getSettings, setJournalSize } from '../state/settings'
-import { BellIcon } from './BellIcon'
+import { useJournalReminder } from './useJournalReminder'
 import { ChecklistPaper } from './ChecklistPaper'
 
 const JOURNAL_MIN_WIDTH = 360
@@ -68,11 +61,6 @@ export function AnimalJournal() {
     h: window.innerHeight,
   }))
   const soundedAnimalRef = useRef<string | null>(null)
-  const [reminderOpen, setReminderOpen] = useState(false)
-  const [reminderDraft, setReminderDraft] = useState('')
-  const [reminderError, setReminderError] = useState<string | null>(null)
-  const reminderInputRef = useRef<HTMLInputElement>(null)
-  const reminderButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     const onResize = () =>
@@ -80,16 +68,6 @@ export function AnimalJournal() {
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
-
-  // The reminder strip is per-entry; switching entries closes it.
-  useEffect(() => {
-    setReminderOpen(false)
-    setReminderError(null)
-  }, [found?.animal.id])
-
-  useEffect(() => {
-    if (reminderOpen) reminderInputRef.current?.focus()
-  }, [reminderOpen])
 
   // Paper for the journal itself: opening, closing, and switching entries.
   useEffect(() => {
@@ -110,69 +88,25 @@ export function AnimalJournal() {
   }, [found?.animal.id])
 
   const reminderAt = found?.animal.reminderAt ?? null
-  // Reminders belong to a named entry; a draft can vanish when the journal
-  // closes, so setting one on it would be misleading.
-  const reminderDisabled = Boolean(found && draftAnimalId === found.animal.id)
-  const reminderDue = reminderAt !== null && reminderAt <= Date.now()
-  const reminderLabel =
-    reminderAt === null
-      ? '提醒'
-      : reminderDue
-        ? '提醒到啦'
-        : formatReminderAt(reminderAt)
-
-  const closeReminderRow = (sound = true) => {
-    setReminderOpen(false)
-    setReminderError(null)
-    if (sound) playCue('paper-close')
-    reminderButtonRef.current?.focus()
-  }
-
-  const toggleReminder = () => {
-    if (!found || reminderDisabled) return
-    if (reminderOpen) {
-      closeReminderRow()
-      return
-    }
-    const base =
-      reminderAt !== null && reminderAt > Date.now()
-        ? reminderAt
-        : inHours(1)
-    setReminderDraft(toDateTimeLocalValue(base))
-    setReminderError(null)
-    setReminderOpen(true)
-    playCue('paper-open')
-  }
-
-  const setReminderPreset = (at: number) => {
-    setReminderDraft(toDateTimeLocalValue(at))
-    setReminderError(null)
-  }
-
-  const applyReminder = () => {
-    if (!found || reminderDisabled) return
-    const at = parseDateTimeLocalValue(reminderDraft)
-    if (at === null) {
-      setReminderError('请选择一个有效的时间')
-      return
-    }
-    if (at <= Date.now()) {
-      setReminderError('提醒时间需要晚于现在')
-      return
-    }
-    setAnimalReminder(found.pen.id, found.animal.id, at)
-    setReminderError(null)
-    setReminderOpen(false)
-    playCue('tick')
-    reminderButtonRef.current?.focus()
-  }
-
-  const clearReminder = () => {
-    if (!found) return
-    setAnimalReminder(found.pen.id, found.animal.id, null)
-    closeReminderRow(false)
-    playCue('wood')
-  }
+  // Reminders belong to a named, non-draft entry — an unnamed animal could
+  // vanish when the journal closes, and a reminder on it would mislead.
+  const reminder = useJournalReminder({
+    reminderAt,
+    disabled: Boolean(
+      found &&
+        (draftAnimalId === found.animal.id ||
+          found.animal.title.trim() === ''),
+    ),
+    rowId: 'journal-reminder-row',
+    resetKey: found?.animal.id ?? null,
+    onSet: (at) => {
+      if (found) setAnimalReminder(found.pen.id, found.animal.id, at)
+    },
+    onClear: () => {
+      if (found) setAnimalReminder(found.pen.id, found.animal.id, null)
+    },
+    onCue: playCue,
+  })
 
   const applyJournalSize = (size: JournalSize): JournalSize => {
     const next = {
@@ -317,36 +251,7 @@ export function AnimalJournal() {
                   }
                 }}
               />
-              <button
-                ref={reminderButtonRef}
-                type="button"
-                className={`journal-reminder${
-                  reminderAt !== null ? ' is-set' : ''
-                }`}
-                title={
-                  reminderDisabled
-                    ? '先给这头牛马起个名字，再设提醒'
-                    : reminderAt !== null
-                      ? `提醒：${formatReminderAt(reminderAt)}`
-                      : '设个提醒'
-                }
-                aria-expanded={reminderOpen}
-                aria-controls={
-                  reminderOpen ? 'journal-reminder-row' : undefined
-                }
-                aria-label={
-                  reminderDisabled
-                    ? '先给这头牛马起个名字，再设提醒'
-                    : reminderAt !== null
-                      ? `提醒：${formatReminderAt(reminderAt)}`
-                      : '设个提醒'
-                }
-                disabled={reminderDisabled}
-                onClick={toggleReminder}
-              >
-                <BellIcon />
-                <span className="journal-reminder-text">{reminderLabel}</span>
-              </button>
+              {reminder.button}
               <button
                 className="ink-danger journal-delete"
                 onClick={() =>
@@ -364,104 +269,7 @@ export function AnimalJournal() {
               </button>
             </div>
 
-            {reminderOpen && found && (
-              <div
-                id="journal-reminder-row"
-                className="journal-reminder-row"
-                role="group"
-                aria-label="设置提醒"
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    closeReminderRow()
-                  }
-                }}
-              >
-                <div className="journal-reminder-head">
-                  <BellIcon />
-                  {reminderAt !== null && (
-                    <span className="journal-reminder-status">
-                      已设：{formatReminderAt(reminderAt)}
-                    </span>
-                  )}
-                  <div className="journal-reminder-quick">
-                    <button
-                      type="button"
-                      className="reminder-preset"
-                      onClick={() => setReminderPreset(inHours(6))}
-                    >
-                      +6 小时
-                    </button>
-                    <button
-                      type="button"
-                      className="reminder-preset"
-                      onClick={() => setReminderPreset(tomorrowSameTime())}
-                    >
-                      明天此时
-                    </button>
-                    <button
-                      type="button"
-                      className="reminder-preset"
-                      onClick={() => setReminderPreset(inHours(7 * 24))}
-                    >
-                      一周后
-                    </button>
-                  </div>
-                </div>
-                <input
-                  ref={reminderInputRef}
-                  className="journal-reminder-input"
-                  type="datetime-local"
-                  value={reminderDraft}
-                  min={toDateTimeLocalValue(Date.now())}
-                  step={60}
-                  aria-label="提醒时间"
-                  onChange={(event) => {
-                    setReminderDraft(event.target.value)
-                    setReminderError(null)
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === 'Enter' &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault()
-                      applyReminder()
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="paper-btn journal-reminder-set"
-                  onClick={applyReminder}
-                >
-                  设好
-                </button>
-                {reminderAt !== null && (
-                  <button
-                    type="button"
-                    className="ink-danger"
-                    onClick={clearReminder}
-                  >
-                    清除提醒
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="journal-reminder-close"
-                  aria-label="收起提醒设置"
-                  onClick={() => closeReminderRow()}
-                >
-                  ×
-                </button>
-                {reminderError && (
-                  <p className="journal-reminder-error" role="alert">
-                    {reminderError}
-                  </p>
-                )}
-              </div>
-            )}
+            {reminder.row}
 
             <div className="journal-body">
               <ChecklistPaper

@@ -2,19 +2,11 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { ANIMAL_TITLE_MAX } from '@shared/ranch'
 import type { AnimalArchive, AnimalArchivePatch } from '@shared/protocol'
-import {
-  formatReminderAt,
-  inHours,
-  parseDateTimeLocalValue,
-  toDateTimeLocalValue,
-  tomorrowSameTime,
-} from '../lib/reminder'
 import { formatWhen } from '../lib/time'
-import { BellIcon } from '../ui/BellIcon'
+import { useJournalReminder } from '../ui/useJournalReminder'
 import { ChecklistPaper } from '../ui/ChecklistPaper'
 
 interface OverlayJournalProps {
@@ -30,20 +22,30 @@ interface OverlayJournalProps {
 export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
   const [archive, setArchive] = useState<AnimalArchive | null>(null)
   const [missing, setMissing] = useState(false)
-  const [reminderOpen, setReminderOpen] = useState(false)
-  const [reminderDraft, setReminderDraft] = useState('')
-  const [reminderError, setReminderError] = useState<string | null>(null)
 
   const titleRef = useRef<HTMLInputElement>(null)
-  const reminderInputRef = useRef<HTMLInputElement>(null)
   const focusedOnceRef = useRef(false)
+  /**
+   * Ordering guard against the full-state echo. Every edit carries a rising
+   * sequence number and the echo reports how many have been applied; an echo
+   * that predate our newest edit would roll the controlled inputs back
+   * mid-typing, so it is dropped — the echo for the newest edit follows.
+   */
+  const lastEditSeqRef = useRef(0)
+  const lastEditAtRef = useRef(0)
 
   useEffect(() => {
     const api = window.penOverlay
     if (!api) return
+    lastEditSeqRef.current = 0
+    lastEditAtRef.current = 0
     const unsubscribe = api.onArchiveState((state) => {
       if (state.animalId !== animalId) return
       if (state.archive) {
+        const stale =
+          state.ackedSeq < lastEditSeqRef.current &&
+          Date.now() - lastEditAtRef.current < 2500
+        if (stale) return
         setArchive(state.archive)
         setMissing(false)
       } else {
@@ -68,10 +70,6 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
     if (!archive.title) input?.setSelectionRange(0, 0)
     else if (['新牛', '新马'].includes(archive.title)) input?.select()
   }, [archive])
-
-  useEffect(() => {
-    if (reminderOpen) reminderInputRef.current?.focus()
-  }, [reminderOpen])
 
   // Escape closes the paper from anywhere in the stage.
   useEffect(() => {
@@ -103,64 +101,26 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
 
   const applyPatch = (patch: AnimalArchivePatch) => {
     setArchive((previous) => (previous ? { ...previous, ...patch } : previous))
-    window.penOverlay?.editArchive({ animalId, patch })
+    lastEditSeqRef.current += 1
+    lastEditAtRef.current = Date.now()
+    window.penOverlay?.editArchive({
+      animalId,
+      seq: lastEditSeqRef.current,
+      patch,
+    })
   }
 
   const reminderAt = archive?.reminderAt ?? null
-  const reminderDisabled = Boolean(
-    archive && (archive.draft || archive.title.trim() === ''),
-  )
-  const reminderDue = reminderAt !== null && reminderAt <= Date.now()
-  const reminderLabel =
-    reminderAt === null
-      ? '提醒'
-      : reminderDue
-        ? '提醒到啦'
-        : formatReminderAt(reminderAt)
-
-  const toggleReminder = () => {
-    if (!archive || reminderDisabled) return
-    if (reminderOpen) {
-      setReminderOpen(false)
-      setReminderError(null)
-      return
-    }
-    const base =
-      reminderAt !== null && reminderAt > Date.now()
-        ? reminderAt
-        : inHours(1)
-    setReminderDraft(toDateTimeLocalValue(base))
-    setReminderError(null)
-    setReminderOpen(true)
-  }
-
-  const setReminderPreset = (at: number) => {
-    setReminderDraft(toDateTimeLocalValue(at))
-    setReminderError(null)
-  }
-
-  const applyReminder = () => {
-    if (!archive || reminderDisabled) return
-    const at = parseDateTimeLocalValue(reminderDraft)
-    if (at === null) {
-      setReminderError('请选择一个有效的时间')
-      return
-    }
-    if (at <= Date.now()) {
-      setReminderError('提醒时间需要晚于现在')
-      return
-    }
-    applyPatch({ reminderAt: at })
-    setReminderError(null)
-    setReminderOpen(false)
-  }
-
-  const clearReminder = () => {
-    if (!archive) return
-    applyPatch({ reminderAt: null })
-    setReminderOpen(false)
-    setReminderError(null)
-  }
+  const reminder = useJournalReminder({
+    reminderAt,
+    disabled: Boolean(
+      archive && (archive.draft || archive.title.trim() === ''),
+    ),
+    rowId: 'overlay-journal-reminder-row',
+    resetKey: animalId,
+    onSet: (at) => applyPatch({ reminderAt: at }),
+    onClear: () => applyPatch({ reminderAt: null }),
+  })
 
   return (
     <div
@@ -207,41 +167,13 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
                   event.preventDefault()
                   document
                     .querySelector<HTMLInputElement>(
-                      '.journal-screen .checklist-input',
+                      '.journal-checklist .checklist-input',
                     )
                     ?.focus()
                 }
               }}
             />
-            <button
-              type="button"
-              className={`journal-reminder${
-                reminderAt !== null ? ' is-set' : ''
-              }`}
-              title={
-                reminderDisabled
-                  ? '先给这头牛马起个名字，再设提醒'
-                  : reminderAt !== null
-                    ? `提醒：${formatReminderAt(reminderAt)}`
-                    : '设个提醒'
-              }
-              aria-expanded={reminderOpen}
-              aria-controls={
-                reminderOpen ? 'overlay-journal-reminder-row' : undefined
-              }
-              aria-label={
-                reminderDisabled
-                  ? '先给这头牛马起个名字，再设提醒'
-                  : reminderAt !== null
-                    ? `提醒：${formatReminderAt(reminderAt)}`
-                    : '设个提醒'
-              }
-              disabled={reminderDisabled}
-              onClick={toggleReminder}
-            >
-              <BellIcon />
-              <span className="journal-reminder-text">{reminderLabel}</span>
-            </button>
+            {reminder.button}
             <button
               className="journal-close"
               aria-label="合上档案"
@@ -251,108 +183,7 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
             </button>
           </div>
 
-          {reminderOpen && (
-            <div
-              id="overlay-journal-reminder-row"
-              className="journal-reminder-row"
-              role="group"
-              aria-label="设置提醒"
-              onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  setReminderOpen(false)
-                  setReminderError(null)
-                }
-              }}
-            >
-              <div className="journal-reminder-head">
-                <BellIcon />
-                {reminderAt !== null && (
-                  <span className="journal-reminder-status">
-                    已设：{formatReminderAt(reminderAt)}
-                  </span>
-                )}
-                <div className="journal-reminder-quick">
-                  <button
-                    type="button"
-                    className="reminder-preset"
-                    onClick={() => setReminderPreset(inHours(6))}
-                  >
-                    +6 小时
-                  </button>
-                  <button
-                    type="button"
-                    className="reminder-preset"
-                    onClick={() => setReminderPreset(tomorrowSameTime())}
-                  >
-                    明天此时
-                  </button>
-                  <button
-                    type="button"
-                    className="reminder-preset"
-                    onClick={() => setReminderPreset(inHours(7 * 24))}
-                  >
-                    一周后
-                  </button>
-                </div>
-              </div>
-              <input
-                ref={reminderInputRef}
-                className="journal-reminder-input"
-                type="datetime-local"
-                value={reminderDraft}
-                min={toDateTimeLocalValue(Date.now())}
-                step={60}
-                aria-label="提醒时间"
-                onChange={(event) => {
-                  setReminderDraft(event.target.value)
-                  setReminderError(null)
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === 'Enter' &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault()
-                    applyReminder()
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="paper-btn journal-reminder-set"
-                onClick={applyReminder}
-              >
-                设好
-              </button>
-              {reminderAt !== null && (
-                <button
-                  type="button"
-                  className="ink-danger"
-                  onClick={clearReminder}
-                >
-                  清除提醒
-                </button>
-              )}
-              <button
-                type="button"
-                className="journal-reminder-close"
-                aria-label="收起提醒设置"
-                onClick={() => {
-                  setReminderOpen(false)
-                  setReminderError(null)
-                }}
-              >
-                ×
-              </button>
-              {reminderError && (
-                <p className="journal-reminder-error" role="alert">
-                  {reminderError}
-                </p>
-              )}
-            </div>
-          )}
+          {reminder.row}
 
           <div className="journal-body">
             <ChecklistPaper

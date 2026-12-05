@@ -22,6 +22,11 @@ export default defineConfig({
   preload: {
     resolve: { alias },
     build: {
+      // Each preload must stay a single self-contained file: both windows run
+      // sandboxed renderers, whose limited `require` cannot load shared
+      // chunks. Building entries in isolation inlines @shared/protocol into
+      // each bundle instead of splitting it out.
+      isolatedEntries: true,
       rollupOptions: {
         input: {
           index: fileURLToPath(

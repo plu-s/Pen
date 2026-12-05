@@ -42,15 +42,22 @@ export function ArchiveBridge() {
   useEffect(() => {
     const api = desktopApi
     if (!api) return
+    // How many of the overlay's numbered edits the store has applied. Each
+    // echo carries it, so the overlay can drop echoes that predate edits it
+    // has already made locally (a stale echo would otherwise roll the
+    // controlled inputs back mid-typing and lose keystrokes).
+    let appliedSeq = 0
     const send = (animalId: string) => {
       api.setArchive({
         animalId,
+        ackedSeq: appliedSeq,
         archive: buildArchive(animalId),
       })
     }
 
     const unsubscribeOpen = api.onArchiveOpened(({ animalId }) => {
       openIdRef.current = animalId
+      appliedSeq = 0
       send(animalId)
     })
 
@@ -59,7 +66,8 @@ export function ArchiveBridge() {
     })
 
     const unsubscribeEdit = api.onArchiveEditRequest(
-      ({ animalId, patch }) => {
+      ({ animalId, patch, seq }) => {
+        appliedSeq = Math.max(appliedSeq, seq)
         const state = useFieldStore.getState()
         const found = findAnimal(state.pens, animalId)
         if (!found) {
