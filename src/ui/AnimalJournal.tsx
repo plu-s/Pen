@@ -15,9 +15,12 @@ import {
 } from '../state/store'
 import { formatWhen } from '../lib/time'
 import { clamp } from '../lib/random'
+import { buildAnimalArchive } from '../lib/archive'
 import { playCue } from '../audio/sound'
 import { getSettings, setJournalSize } from '../state/settings'
+import { desktopApi } from '../state/boot'
 import { useJournalReminder } from './useJournalReminder'
+import { PinIcon } from './PinIcon'
 import {
   ChecklistPaper,
   type ChecklistPaperHandle,
@@ -81,13 +84,19 @@ export function AnimalJournal() {
     soundedAnimalRef.current = id
   }, [found?.animal.id])
 
-  // Opening focus: the title, just like before.
+  // Opening focus: an existing animal's last checklist row, so writing the
+  // next task needs no extra navigation. A brand-new animal still starts in
+  // the title, because it must be named before the paper is kept.
   useEffect(() => {
     if (!found) return
-    const input = titleRef.current
-    input?.focus()
-    if (!found.animal.title) input?.setSelectionRange(0, 0)
-    else if (['新牛', '新马'].includes(found.animal.title)) input?.select()
+    if (draftAnimalId === found.animal.id) {
+      const input = titleRef.current
+      input?.focus()
+      if (!found.animal.title) input?.setSelectionRange(0, 0)
+      else if (['新牛', '新马'].includes(found.animal.title)) input?.select()
+      return
+    }
+    checklistRef.current?.focusLast()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found?.animal.id])
 
@@ -130,8 +139,10 @@ export function AnimalJournal() {
     if (!journal) return
     const startX = event.clientX
     const startY = event.clientY
-    const startWidth = journal.getBoundingClientRect().width
-    const startHeight = journal.getBoundingClientRect().height
+    // Layout size, not the rotated bounding box: the paper is tilted a
+    // fraction of a degree and rect width would fold that tilt into the size.
+    const startWidth = journal.offsetWidth
+    const startHeight = journal.offsetHeight
     let latest: JournalSize | null = null
     const onMove = (moveEvent: PointerEvent) => {
       latest = applyJournalSize({
@@ -172,9 +183,11 @@ export function AnimalJournal() {
     event.stopPropagation()
     const journal = event.currentTarget.closest('.journal') as HTMLElement | null
     if (!journal) return
-    const rect = journal.getBoundingClientRect()
     saveJournalSize(
-      applyJournalSize({ w: rect.width + dw, h: rect.height + dh }),
+      applyJournalSize({
+        w: journal.offsetWidth + dw,
+        h: journal.offsetHeight + dh,
+      }),
     )
   }
 
@@ -211,6 +224,7 @@ export function AnimalJournal() {
             role="dialog"
             aria-modal="true"
             aria-label={`${found.animal.title || '无题'} 的档案`}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
             style={sizeStyle}
             initial={{ opacity: 0, y: 24, scale: 0.97, rotate: -0.4 }}
             animate={{ opacity: 1, y: 0, scale: 1, rotate: -0.35 }}
@@ -245,13 +259,44 @@ export function AnimalJournal() {
                   }
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  if (
+                    event.key === 'Enter' &&
+                    !event.nativeEvent.isComposing &&
+                    !event.ctrlKey &&
+                    !event.metaKey
+                  ) {
                     event.preventDefault()
-                    checklistRef.current?.focusFirst()
+                    checklistRef.current?.focusLast()
                   }
                 }}
               />
               {reminder.button}
+              {desktopApi && (
+                <button
+                  className="journal-pin"
+                  title={
+                    draftAnimalId === found.animal.id
+                      ? '先给这头牛马起个名字'
+                      : '钉在屏幕上'
+                  }
+                  aria-label="钉在屏幕上"
+                  disabled={draftAnimalId === found.animal.id}
+                  onClick={() => {
+                    if (draftAnimalId === found.animal.id) return
+                    desktopApi?.pinArchive(
+                      found.animal.id,
+                      buildAnimalArchive(
+                        found.pen,
+                        found.animal,
+                        draftAnimalId === found.animal.id,
+                      ),
+                    )
+                    openJournal(null)
+                  }}
+                >
+                  <PinIcon />
+                </button>
+              )}
               <button
                 className="ink-danger journal-delete"
                 onClick={() =>

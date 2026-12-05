@@ -80,8 +80,12 @@ let bootstrap: BootstrapPayload
 let overlayReady = false
 let currentReminders: ReminderView[] = []
 let overlayHideTimer: NodeJS.Timeout | null = null
-/** The animal whose archive is currently open on the overlay, if any. */
+/** The animal whose modal archive is currently open on the overlay, if any. */
 let archiveOpenId: string | null = null
+/** Pinned papers on the stage. Each paper is independent. */
+const pinnedArchiveIds: string[] = []
+/** Latest archive snapshot per open paper, replayed after a stage reload. */
+const archiveStates = new Map<string, ArchiveStatePayload>()
 /** The beast currently carried out of the app window, if any. */
 let dragPreview: DragPreviewBeast | null = null
 
@@ -394,6 +398,69 @@ function sanitizeDragPreview(value: unknown): DragPreviewUpdate | null {
   }
 }
 
+/** Every paper the stage is currently drawing (modal first, then pins). */
+function openArchiveIds(): string[] {
+  const ids = new Set<string>()
+  if (archiveOpenId !== null) ids.add(archiveOpenId)
+  for (const animalId of pinnedArchiveIds) ids.add(animalId)
+  return [...ids]
+}
+
+function isArchiveOpen(animalId: string): boolean {
+  return archiveOpenId === animalId || pinnedArchiveIds.includes(animalId)
+}
+
+/** Whether the stage must stay alive for something other than the herd. */
+function hasStageOccupants(): boolean {
+  return (
+    currentReminders.length > 0 ||
+    archiveOpenId !== null ||
+    pinnedArchiveIds.length > 0 ||
+    dragPreview !== null
+  )
+}
+
+function notifyArchiveOpened(animalId: string): void {
+  sendToMain(IPC_CHANNELS.archiveOpened, { animalId })
+}
+
+function notifyArchiveClosed(animalId: string): void {
+  sendToMain(IPC_CHANNELS.archiveClosed, { animalId })
+}
+
+function sendPinnedArchives(): void {
+  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
+  overlayWindow.webContents.send(
+    IPC_CHANNELS.overlayPinnedArchives,
+    pinnedArchiveIds,
+  )
+}
+
+/** Forget one paper's cached echo and tell the pasture renderer it is gone. */
+function forgetArchive(animalId: string): void {
+  archiveStates.delete(animalId)
+  notifyArchiveClosed(animalId)
+}
+
+/** Drop every open paper (stage reload / teardown). */
+function closeAllScreenArchives(): void {
+  const ids = openArchiveIds()
+  archiveOpenId = null
+  pinnedArchiveIds.length = 0
+  archiveStates.clear()
+  for (const animalId of ids) notifyArchiveClosed(animalId)
+  sendPinnedArchives()
+}
+
+/** Give the stage back to the desktop: no focus, no clicks. */
+function restoreOverlayPassive(): void {
+  const win = overlayWindow
+  if (!win || win.isDestroyed()) return
+  win.blur()
+  win.setFocusable(false)
+  win.setIgnoreMouseEvents(true, { forward: true })
+}
+
 /**
  * A transparent, always-on-top stage. It starts non-focusable and is shown
  * with showInactive(), so reminders never bring the pasture window forward or
@@ -450,23 +517,51 @@ function createOverlayWindow(): void {
   win.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()
   })
+  // A first load may already have pinned papers registered before the page
+  // existed; only a reload invalidates a page's open papers.
+  let loadedOnce = false
   win.webContents.on('did-start-loading', () => {
     if (overlayWindow !== win) return
     overlayReady = false
     // A page (re)load starts with its click-through mirror reset; make the
     // main process match so a reload can never leave the stage capturing
     // clicks meant for the desktop. Any on-screen archive died with the page.
-    resetOverlayArchive()
+    if (loadedOnce) closeAllScreenArchives()
     win.setFocusable(false)
     win.setIgnoreMouseEvents(true, { forward: true })
   })
   win.webContents.on('did-finish-load', () => {
     if (overlayWindow !== win) return
     overlayReady = true
+    loadedOnce = true
+    // Papers can be pinned before the stage finishes loading (the pasture
+    // asked for one). Restore their focusability and ask the pasture
+    // renderer for a fresh echo of every open paper.
+    win.setFocusable(
+      archiveOpenId !== null || pinnedArchiveIds.length > 0,
+    )
+    // Replay archive data before the pinned list: the overlay preload
+    // buffers it, so a pinned paper can paint its content on the first frame.
+    for (const animalId of openArchiveIds()) {
+      const state = archiveStates.get(animalId)
+      if (state) sendOverlayArchiveState(state)
+      notifyArchiveOpened(animalId)
+    }
+    sendPinnedArchives()
     sendOverlayState()
     sendOverlayDragPreview()
     const previewOutside = dragPreview?.outside === true
-    if (currentReminders.length === 0 && !previewOutside) return
+    if (
+      currentReminders.length === 0 &&
+      !previewOutside &&
+      pinnedArchiveIds.length === 0
+    ) {
+      // A visible page with nothing left to draw (a reloaded stage without a
+      // herd) should not linger as an invisible click-through window. A
+      // hidden one is kept warm for a drag that may be starting.
+      if (win.isVisible()) scheduleOverlayTeardown()
+      return
+    }
     if (win.isVisible()) {
       win.setIgnoreMouseEvents(true, { forward: true })
       return
@@ -480,10 +575,7 @@ function createOverlayWindow(): void {
     overlayWindow = null
     overlayReady = false
     dragPreview = null
-    if (archiveOpenId !== null) {
-      archiveOpenId = null
-      sendToMain(IPC_CHANNELS.archiveClosed)
-    }
+    closeAllScreenArchives()
   })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -536,13 +628,6 @@ function sendToMain(channel: string, ...args: unknown[]): void {
   win.webContents.send(channel, ...args)
 }
 
-/** Forget the open archive and tell the pasture renderer. */
-function resetOverlayArchive(): void {
-  if (archiveOpenId === null) return
-  archiveOpenId = null
-  sendToMain(IPC_CHANNELS.archiveClosed)
-}
-
 /** End a show cycle; hidden stages are never reused. */
 function destroyOverlayWindow(): void {
   const win = overlayWindow
@@ -551,7 +636,7 @@ function destroyOverlayWindow(): void {
   // A carried beast cannot outlive the stage it is drawn on; forgetting it
   // here would pin the next stage with a ghost preview forever.
   dragPreview = null
-  resetOverlayArchive()
+  closeAllScreenArchives()
   if (win && !win.isDestroyed()) win.destroy()
 }
 
@@ -565,9 +650,7 @@ function clearDragPreview(): void {
   if (!dragPreview) return
   dragPreview = null
   sendOverlayDragPreview()
-  if (currentReminders.length === 0 && archiveOpenId === null) {
-    scheduleOverlayTeardown()
-  }
+  if (!hasStageOccupants()) scheduleOverlayTeardown()
 }
 
 /** Give the stage a moment to fade the last beast, then end the cycle. */
@@ -578,13 +661,7 @@ function scheduleOverlayTeardown(): void {
   }
   overlayHideTimer = setTimeout(() => {
     overlayHideTimer = null
-    if (
-      currentReminders.length > 0 ||
-      archiveOpenId !== null ||
-      dragPreview !== null
-    ) {
-      return
-    }
+    if (hasStageOccupants()) return
     destroyOverlayWindow()
   }, 320)
 }
@@ -604,6 +681,8 @@ function showOverlayWindow(): void {
 /**
  * Open an animal's archive on the stage. This never touches the pasture
  * window: the paper is rendered by the overlay itself, directly on screen.
+ * If that animal is already pinned, its paper is raised to the front
+ * instead of creating a second modal copy.
  */
 function openOverlayArchive(animalId: string): void {
   const win = overlayWindow
@@ -612,27 +691,94 @@ function openOverlayArchive(animalId: string): void {
     clearTimeout(overlayHideTimer)
     overlayHideTimer = null
   }
+  // A pinned paper already owns this animal; keep it where the user put it.
+  if (pinnedArchiveIds.includes(animalId)) {
+    win.setFocusable(true)
+    if (!win.isVisible()) presentOverlayWindow(win)
+    win.focus()
+    return
+  }
+  if (archiveOpenId !== null && archiveOpenId !== animalId) {
+    forgetArchive(archiveOpenId)
+  }
   archiveOpenId = animalId
   win.setFocusable(true)
   if (!win.isVisible()) presentOverlayWindow(win)
   win.focus()
-  sendToMain(IPC_CHANNELS.archiveOpened, { animalId })
+  notifyArchiveOpened(animalId)
 }
 
 function closeOverlayArchive(): void {
   if (archiveOpenId === null) return
-  resetOverlayArchive()
+  const animalId = archiveOpenId
+  archiveOpenId = null
+  forgetArchive(animalId)
+  // Pinned papers keep the stage focusable; the last one leaving puts the
+  // stage back to sleep.
+  if (pinnedArchiveIds.length === 0) restoreOverlayPassive()
+  if (!hasStageOccupants()) scheduleOverlayTeardown()
+}
+
+/**
+ * Pin a paper to the stage. Pinning absorbs a modal paper with the same
+ * animal and otherwise leaves any other papers where they are. `focus` is
+ * false when the request comes from the pasture: the user keeps typing there
+ * and can click the floating paper when they want it.
+ */
+function pinOverlayArchive(
+  animalId: string,
+  focus: boolean,
+  initialArchive?: AnimalArchive | null,
+): void {
+  const index = pinnedArchiveIds.indexOf(animalId)
+  if (index >= 0) pinnedArchiveIds.splice(index, 1)
+  pinnedArchiveIds.push(animalId)
+  if (archiveOpenId === animalId) archiveOpenId = null
+  if (overlayHideTimer) {
+    clearTimeout(overlayHideTimer)
+    overlayHideTimer = null
+  }
+  // The pasture can hand over the paper's current contents with the pin, so
+  // the first pinned frame is already complete (no "loading" blink).
+  if (initialArchive !== undefined) {
+    const state: ArchiveStatePayload = {
+      animalId,
+      ackedSeq: 0,
+      archive: initialArchive,
+    }
+    archiveStates.set(animalId, state)
+    sendOverlayArchiveState(state)
+  }
+  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
   const win = overlayWindow
-  if (win && !win.isDestroyed()) {
-    // Return to the passive stage: click-through and not focusable, so the
-    // desktop gets its keyboard and clicks back.
-    win.blur()
-    win.setFocusable(false)
-    win.setIgnoreMouseEvents(true, { forward: true })
+  if (!win) return
+  win.setFocusable(true)
+  notifyArchiveOpened(animalId)
+  if (!overlayReady) return // did-finish-load presents and replays the state
+  const cached = archiveStates.get(animalId)
+  if (cached) sendOverlayArchiveState(cached)
+  sendPinnedArchives()
+  if (!win.isVisible()) presentOverlayWindow(win)
+  if (focus) win.focus()
+}
+
+function unpinOverlayArchive(animalId: string): void {
+  const index = pinnedArchiveIds.indexOf(animalId)
+  if (index < 0) return
+  pinnedArchiveIds.splice(index, 1)
+  sendPinnedArchives()
+  forgetArchive(animalId)
+  if (pinnedArchiveIds.length === 0 && archiveOpenId === null) {
+    // Unpinning to a modal is two IPC messages (unpin, then open). Give the
+    // open a moment to arrive before dropping focus and click-through, so
+    // the paper never blinks through a passive stage.
+    setTimeout(() => {
+      if (pinnedArchiveIds.length === 0 && archiveOpenId === null) {
+        restoreOverlayPassive()
+      }
+    }, 30)
   }
-  if (currentReminders.length === 0 && dragPreview === null) {
-    scheduleOverlayTeardown()
-  }
+  if (!hasStageOccupants()) scheduleOverlayTeardown()
 }
 
 function sendOverlayDragPreview(): void {
@@ -653,7 +799,14 @@ function sendOverlayDragPreview(): void {
  */
 function ensureOverlayOnDisplay(x: number, y: number): void {
   const win = overlayWindow
-  if (!win || win.isDestroyed() || archiveOpenId !== null) return
+  if (
+    !win ||
+    win.isDestroyed() ||
+    archiveOpenId !== null ||
+    pinnedArchiveIds.length > 0
+  ) {
+    return
+  }
   const target = screen.getDisplayNearestPoint({ x, y })
   const current = screen.getDisplayMatching(win.getBounds())
   if (target.id === current.id) return
@@ -675,9 +828,7 @@ function applyDragPreview(update: DragPreviewUpdate): void {
   if (!update.active) {
     dragPreview = null
     sendOverlayDragPreview()
-    if (currentReminders.length === 0 && archiveOpenId === null) {
-      scheduleOverlayTeardown()
-    }
+    if (!hasStageOccupants()) scheduleOverlayTeardown()
     return
   }
   dragPreview = update
@@ -710,9 +861,15 @@ function applyReminderState(list: ReminderView[]): void {
 
   if (list.length === 0) {
     sendOverlayState()
-    // An open archive or a carried beast outlives the herd; the stage is
-    // torn down when they finish (or when another snapshot arrives).
-    if (archiveOpenId !== null || dragPreview !== null) return
+    // An open or pinned paper or a carried beast outlives the herd; the
+    // stage is torn down when they finish (or when another snapshot arrives).
+    if (
+      archiveOpenId !== null ||
+      pinnedArchiveIds.length > 0 ||
+      dragPreview !== null
+    ) {
+      return
+    }
     scheduleOverlayTeardown()
     return
   }
@@ -783,19 +940,39 @@ function registerIpc(): void {
     closeOverlayArchive()
   })
 
+  ipcMain.on(IPC_CHANNELS.overlayArchivePin, (event, value: unknown) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    const animalId = readAnimalId(value)
+    if (!animalId || archiveOpenId !== animalId) return
+    pinOverlayArchive(animalId, true)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayArchiveUnpin, (event, value: unknown) => {
+    if (event.sender !== overlayWindow?.webContents) return
+    const animalId = readAnimalId(value)
+    if (!animalId) return
+    unpinOverlayArchive(animalId)
+  })
+
+  ipcMain.on(IPC_CHANNELS.pinArchive, (event, value: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return
+    const request = readPinArchive(value)
+    if (!request) return
+    pinOverlayArchive(request.animalId, false, request.archive)
+  })
+
   ipcMain.on(IPC_CHANNELS.overlayArchiveEdit, (event, value: unknown) => {
     if (event.sender !== overlayWindow?.webContents) return
-    if (archiveOpenId === null) return
     const request = readArchiveEdit(value)
-    if (!request || request.animalId !== archiveOpenId) return
+    if (!request || !isArchiveOpen(request.animalId)) return
     sendToMain(IPC_CHANNELS.archiveEditRequest, request)
   })
 
   ipcMain.on(IPC_CHANNELS.archiveState, (event, value: unknown) => {
     if (event.sender !== mainWindow?.webContents) return
-    if (archiveOpenId === null) return
     const state = sanitizeArchiveState(value)
-    if (!state || state.animalId !== archiveOpenId) return
+    if (!state || !isArchiveOpen(state.animalId)) return
+    archiveStates.set(state.animalId, state)
     sendOverlayArchiveState(state)
   })
 
@@ -825,6 +1002,31 @@ function readArchiveEdit(value: unknown): {
   }
   const patch = sanitizeArchivePatch(item.patch)
   return patch ? { animalId, seq: item.seq, patch } : null
+}
+
+/**
+ * A pin request from the pasture. It optionally carries the paper's current
+ * contents so the pinned copy renders on its first frame instead of waiting
+ * for the archive bridge echo.
+ */
+function readPinArchive(value: unknown): {
+  animalId: string
+  archive?: AnimalArchive | null
+} | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  const animalId = readAnimalId(value)
+  if (!animalId) return null
+  if (!('archive' in item) || item.archive === undefined) {
+    return { animalId }
+  }
+  const state = sanitizeArchiveState({
+    animalId,
+    ackedSeq: 0,
+    archive: item.archive,
+  })
+  if (!state) return null
+  return { animalId, archive: state.archive }
 }
 
 /** Height of the native caption buttons overlaid on the pasture. */

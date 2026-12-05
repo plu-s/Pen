@@ -23,8 +23,8 @@ import {
 } from '../lib/checklist'
 
 export interface ChecklistPaperHandle {
-  /** Start editing the first row (Enter in the paper's title). */
-  focusFirst: () => void
+  /** Start editing the last row, where the next task is usually written. */
+  focusLast: () => void
 }
 
 interface ChecklistPaperProps {
@@ -119,9 +119,9 @@ export const ChecklistPaper = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
-      focusFirst() {
-        const first = items[0]
-        if (first) beginEdit(first.id)
+      focusLast() {
+        const last = items[items.length - 1]
+        if (last) beginEdit(last.id)
       },
     }),
     // beginEdit is recreated each render but only touches stable refs and a
@@ -153,6 +153,17 @@ export const ChecklistPaper = forwardRef<
     item: ChecklistItem,
   ) => {
     if (event.nativeEvent.isComposing) return
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      // Complete / uncomplete only the row the caret is in. Empty draft rows
+      // have nothing to complete, so the shortcut stays quiet there.
+      event.preventDefault()
+      if (item.text.trim() === '') return
+      const next = toggleItem(items, item.id)
+      if (next === items) return
+      onChange(next)
+      onToggle?.()
+      return
+    }
     if (event.key === 'Enter') {
       event.preventDefault()
       // An empty draft row is a prompt, not a task yet: Enter does nothing

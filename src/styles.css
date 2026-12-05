@@ -2005,6 +2005,49 @@ textarea {
   font-size: 13px;
 }
 
+/* The pin sits beside the reminder bell and close button. It only changes
+   the paper's home (floating on the screen vs. this journal); the paper
+   itself keeps every control. */
+.journal-pin {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #7d6a4d;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.journal-pin:hover:not(:disabled) {
+  background: rgba(120, 96, 58, 0.1);
+  color: #46351f;
+}
+
+.journal-pin.is-pinned {
+  color: var(--seal);
+  background: rgba(178, 58, 43, 0.1);
+}
+
+.journal-pin:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.journal-pin svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.journal-pin path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .journal-delete {
   flex: none;
   font-size: 12px;

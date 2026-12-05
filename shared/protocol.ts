@@ -26,11 +26,19 @@ export const IPC_CHANNELS = {
   overlayArchiveOpen: 'pen:overlay-archive-open',
   /** Overlay renderer → main process: close the on-screen archive. */
   overlayArchiveClose: 'pen:overlay-archive-close',
+  /** Overlay renderer → main process: pin the open archive on the screen. */
+  overlayArchivePin: 'pen:overlay-archive-pin',
+  /** Overlay renderer → main process: remove one pinned archive. */
+  overlayArchiveUnpin: 'pen:overlay-archive-unpin',
+  /** Main process → overlay renderer: the pinned archive ids on the stage. */
+  overlayPinnedArchives: 'pen:overlay-pinned-archives',
+  /** Pasture renderer → main process: pin this animal's archive on screen. */
+  pinArchive: 'pen:pin-archive',
   /** Overlay renderer → main process: edit the open archive. */
   overlayArchiveEdit: 'pen:overlay-archive-edit',
-  /** Main process → main renderer: the overlay wants this archive. */
+  /** Main process → main renderer: this on-screen paper is open (or needs its state resent). */
   archiveOpened: 'pen:archive-opened',
-  /** Main process → main renderer: the on-screen archive closed. */
+  /** Main process → main renderer: this on-screen paper closed. */
   archiveClosed: 'pen:archive-closed',
   /** Main process → main renderer: apply this archive edit. */
   archiveEditRequest: 'pen:archive-edit-request',
@@ -199,6 +207,14 @@ export interface ArchiveOpenRequest {
 }
 
 /**
+ * Main process → pasture renderer: this on-screen archive is gone. Every open
+ * paper (modal or pinned) is tracked by animal id, so a close is per-animal.
+ */
+export interface ArchiveCloseNotice {
+  animalId: string
+}
+
+/**
  * Overlay → main process: an edit of the currently open archive. `seq`
  * numbers the overlay's edits so the echoed state can be ordered against
  * them: an echo whose `ackedSeq` is lower than the latest edit is stale and
@@ -230,16 +246,18 @@ export interface PenDesktopApi {
   setReminders(reminders: ReminderView[]): void
   /** Listen for a beast removed on the screen overlay. */
   onOverlayRemoved(listener: (removal: OverlayRemoval) => void): () => void
-  /** Listen for an archive requested by the screen overlay. */
+  /** Listen for an on-screen paper that needs its data. */
   onArchiveOpened(listener: (request: ArchiveOpenRequest) => void): () => void
-  /** Listen for the on-screen archive closing. */
-  onArchiveClosed(listener: () => void): () => void
+  /** Listen for an on-screen paper closing. */
+  onArchiveClosed(listener: (notice: ArchiveCloseNotice) => void): () => void
   /** Listen for edits made in the on-screen archive. */
   onArchiveEditRequest(
     listener: (request: ArchiveEditRequest) => void,
   ): () => void
   /** Publish the current state of the open archive. */
   setArchive(state: ArchiveStatePayload): void
+  /** Pin this animal's archive onto the screen stage. */
+  pinArchive(animalId: string, archive?: AnimalArchive | null): void
   /** Stream the beast being carried out of the app window (or end it). */
   setDragPreview(update: DragPreviewUpdate): void
 }
@@ -254,6 +272,12 @@ export interface PenOverlayApi {
   openArchive(animalId: string): void
   /** Close the on-screen archive. */
   closeArchive(): void
+  /** Pin the currently open modal archive, turning it into a floating paper. */
+  pinArchive(animalId: string): void
+  /** Remove one pinned archive from the stage. */
+  unpinArchive(animalId: string): void
+  /** The pinned archive ids currently on the stage. */
+  onPinnedArchives(listener: (animalIds: string[]) => void): () => void
   /** Edit the currently open archive. */
   editArchive(request: ArchiveEditRequest): void
   onArchiveState(

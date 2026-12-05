@@ -5,7 +5,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import type { ReminderView } from '@shared/protocol'
+import type { AnimalArchive, ReminderView } from '@shared/protocol'
 import { CowArt, HorseArt } from '../world/AnimalArt'
 import { temperLevelOf } from '../lib/temper'
 import { OverlayJournal } from './OverlayJournal'
@@ -124,6 +124,169 @@ function pickGrazeSpeaker(
   return candidates[candidates.length - 1]
 }
 
+/** One pinned paper and the screen position of its centre. */
+interface PinnedPaperState {
+  animalId: string
+  x: number
+  y: number
+}
+
+interface StageViewport {
+  w: number
+  h: number
+}
+
+/** Keep a paper's centre far enough inside the stage to stay grabbable. */
+function clampPinnedPosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  viewport: StageViewport,
+): { x: number; y: number } {
+  // The paper sits at a slight angle, so leave a few pixels for its corners.
+  const halfW = width / 2 + 6
+  const halfH = height / 2 + 6
+  const clampAxis = (value: number, half: number, span: number) =>
+    span <= half * 2
+      ? span / 2
+      : Math.min(Math.max(value, half), span - half)
+  return {
+    x: clampAxis(x, halfW, viewport.w),
+    y: clampAxis(y, halfH, viewport.h),
+  }
+}
+
+interface PinnedPaperProps {
+  animalId: string
+  x: number
+  y: number
+  viewport: StageViewport
+  initialArchive: AnimalArchive | null
+  onMoved: (animalId: string, x: number, y: number) => void
+  onClose: () => void
+  onTogglePin: () => void
+  onSnapshot: (archive: AnimalArchive | null) => void
+}
+
+/**
+ * A pinned paper is its own little window: it carries its own position and
+ * can be dragged anywhere on the stage by the grip in its toolbar. Nothing
+ * here orders it against other pinned papers.
+ */
+function PinnedPaper({
+  animalId,
+  x,
+  y,
+  viewport,
+  initialArchive,
+  onMoved,
+  onClose,
+  onTogglePin,
+  onSnapshot,
+}: PinnedPaperProps) {
+  const slotRef = useRef<HTMLDivElement>(null)
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+    x: number
+    y: number
+  } | null>(null)
+
+  // Keep every paper reachable after the stage changes size.
+  useEffect(() => {
+    const slot = slotRef.current
+    if (!slot) return
+    const next = clampPinnedPosition(
+      x,
+      y,
+      slot.offsetWidth,
+      slot.offsetHeight,
+      viewport,
+    )
+    if (next.x !== x || next.y !== y) {
+      onMoved(animalId, next.x, next.y)
+    }
+  }, [animalId, viewport, x, y, onMoved])
+
+  const beginDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: x,
+      originY: y,
+      x,
+      y,
+    }
+    slotRef.current?.classList.add('is-moving')
+  }
+
+  const moveDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const slot = slotRef.current
+    if (!slot) return
+    event.stopPropagation()
+    const next = clampPinnedPosition(
+      drag.originX + event.clientX - drag.startX,
+      drag.originY + event.clientY - drag.startY,
+      slot.offsetWidth,
+      slot.offsetHeight,
+      { w: window.innerWidth, h: window.innerHeight },
+    )
+    drag.x = next.x
+    drag.y = next.y
+    // Direct DOM writes keep dragging smooth; the position is committed to
+    // React state once, on release.
+    slot.style.left = `${next.x}px`
+    slot.style.top = `${next.y}px`
+  }
+
+  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    slotRef.current?.classList.remove('is-moving')
+    onMoved(animalId, drag.x, drag.y)
+  }
+
+  // A render triggered mid-drag (another paper changing) must not snap the
+  // slot back to its pre-drag coordinates.
+  const left = dragRef.current?.x ?? x
+  const top = dragRef.current?.y ?? y
+
+  return (
+    <div
+      ref={slotRef}
+      className="journal-pinned-slot"
+      style={{ left, top }}
+    >
+      <OverlayJournal
+        animalId={animalId}
+        pinned
+        initialArchive={initialArchive}
+        onClose={onClose}
+        onTogglePin={onTogglePin}
+        onSnapshot={onSnapshot}
+        gripProps={{
+          onPointerDown: beginDrag,
+          onPointerMove: moveDrag,
+          onPointerUp: endDrag,
+          onPointerCancel: endDrag,
+          onLostPointerCapture: endDrag,
+        }}
+      />
+    </div>
+  )
+}
+
 /**
  * The transparent screen-wide stage. It never owns pasture data: it receives
  * reminder snapshots, reports removals back to the main window, and asks the
@@ -150,11 +313,34 @@ export function OverlayApp() {
   const suppressedRef = useRef(new Set<string>())
   const removeTimersRef = useRef(new Map<string, number>())
   const interactiveRef = useRef(false)
-  /** The animal whose archive is currently open on the stage. */
+  /** The animal whose modal archive is currently open on the stage. */
   const [archiveAnimalId, setArchiveAnimalId] = useState<string | null>(null)
+  /** True when the modal paper was just unpinned and must not animate in. */
+  const [modalRestored, setModalRestored] = useState(false)
+  /** A restored modal keeps the spot where its pinned paper was. */
+  const [modalPosition, setModalPosition] = useState<{
+    x: number
+    y: number
+  } | null>(null)
   const archiveOpenRef = useRef(false)
   archiveOpenRef.current = archiveAnimalId !== null
+  /** Pinned papers and their independent stage positions. */
+  const [pinnedPapers, setPinnedPapers] = useState<PinnedPaperState[]>([])
+  /**
+   * Latest known archive data per animal. This is a ref, not state: papers
+   * read it when they mount (so a mode switch can render its content on the
+   * very first frame) without making every keystroke re-render the herd.
+   */
+  const archiveSnapshotsRef = useRef(
+    new Map<string, AnimalArchive | null>(),
+  )
   const dragRef = useRef<BeastDrag | null>(null)
+  /**
+   * A pointer that went down on a pinned paper (resize handle, text
+   * selection, buttons) keeps the stage interactive until it comes up, even
+   * if the gesture travels beyond the paper's edge.
+   */
+  const paperGestureRef = useRef(false)
   /** A drag must not turn its trailing clicks into a double-click open. */
   const suppressOpenRef = useRef(0)
   /** Last observed pointer position, for re-arming without a fresh move. */
@@ -178,6 +364,30 @@ export function OverlayApp() {
 
   useEffect(() => {
     return window.penOverlay?.onReminders((next) => setReminders(next))
+  }, [])
+
+  useEffect(() => {
+    return window.penOverlay?.onPinnedArchives((animalIds) => {
+      setPinnedPapers((previous) => {
+        const existing = new Map(
+          previous.map((paper) => [paper.animalId, paper]),
+        )
+        return animalIds.map(
+          (animalId) =>
+            existing.get(animalId) ?? {
+              animalId,
+              x: viewportRef.current.w / 2,
+              y: viewportRef.current.h / 2,
+            },
+        )
+      })
+    })
+  }, [])
+
+  useEffect(() => {
+    return window.penOverlay?.onArchiveState((state) => {
+      archiveSnapshotsRef.current.set(state.animalId, state.archive)
+    })
   }, [])
 
   useEffect(() => {
@@ -369,21 +579,95 @@ export function OverlayApp() {
   function openArchive(animalId: string) {
     if (archiveOpenRef.current) return
     if (performance.now() < suppressOpenRef.current) return
+    // A pinned paper already owns this animal; there is no second modal copy
+    // of the same paper to open.
+    if (pinnedPapers.some((paper) => paper.animalId === animalId)) return
+    setModalRestored(false)
+    setModalPosition(null)
     setArchiveAnimalId(animalId)
   }
 
   function closeArchive() {
     setArchiveAnimalId(null)
+    setModalRestored(false)
+    setModalPosition(null)
     // The paper's full-screen backdrop unmounts with it; re-arming the stage
     // (rather than forcing click-through off) happens in the effect below,
     // once the backdrop no longer covers the beast under the pointer.
   }
 
   /**
+   * Modal paper → floating pinned paper. The pinned paper is added in the
+   * same update that removes the modal, and it starts with the archive data
+   * already in `archiveSnapshotsRef`, so nothing blinks between the modes.
+   */
+  function pinArchive(animalId: string) {
+    const spot = modalPosition ?? {
+      x: viewportRef.current.w / 2,
+      y: viewportRef.current.h / 2,
+    }
+    setPinnedPapers((previous) =>
+      previous.some((paper) => paper.animalId === animalId)
+        ? previous
+        : [...previous, { animalId, ...spot }],
+    )
+    window.penOverlay?.pinArchive(animalId)
+    setArchiveAnimalId(null)
+    setModalRestored(false)
+    setModalPosition(null)
+  }
+
+  function closePinnedArchive(animalId: string) {
+    setPinnedPapers((previous) =>
+      previous.filter((paper) => paper.animalId !== animalId),
+    )
+    window.penOverlay?.unpinArchive(animalId)
+  }
+
+  /** Pinned paper → modal paper, keeping the same animal and edits. */
+  function unpinArchiveToModal(animalId: string) {
+    const paper = pinnedPapers.find((item) => item.animalId === animalId)
+    setModalRestored(true)
+    setModalPosition(paper ? { x: paper.x, y: paper.y } : null)
+    setArchiveAnimalId(animalId)
+    setPinnedPapers((previous) =>
+      previous.filter((item) => item.animalId !== animalId),
+    )
+    window.penOverlay?.unpinArchive(animalId)
+    window.penOverlay?.openArchive(animalId)
+  }
+
+  function movePinnedArchive(
+    animalId: string,
+    x: number,
+    y: number,
+  ) {
+    setPinnedPapers((previous) =>
+      previous.map((paper) =>
+        paper.animalId === animalId ? { ...paper, x, y } : paper,
+      ),
+    )
+  }
+
+  // The pasture can convert an open paper to a pinned one (the user pinned
+  // it from the in-app journal). If that happens under our feet, let the
+  // pinned layer take over instead of leaving a modal duplicate behind.
+  useEffect(() => {
+    if (
+      archiveAnimalId !== null &&
+      pinnedPapers.some((paper) => paper.animalId === archiveAnimalId)
+    ) {
+      setArchiveAnimalId(null)
+      setModalPosition(null)
+    }
+  }, [archiveAnimalId, pinnedPapers])
+
+  /**
    * After the paper unmounts, re-evaluate the stage under the last known
    * pointer position. Waiting for the next mousemove would leave a
    * stationary pointer click-through: a click on the beast right after
-   * closing the paper would fall through to the desktop.
+   * closing the paper would fall through to the desktop. The same pass runs
+   * when a pinned paper appears or disappears under the pointer.
    */
   useEffect(() => {
     if (archiveAnimalId !== null) return
@@ -391,14 +675,14 @@ export function OverlayApp() {
     if (!point) return
     const target = document.elementFromPoint(point.x, point.y)
     const next = Boolean(
-      target?.closest('.reminder-art, .reminder-bubble'),
+      target?.closest('.reminder-art, .reminder-bubble, .journal'),
     )
     if (next === interactiveRef.current) return
     interactiveRef.current = next
     window.penOverlay?.setInteractive(next)
-    // The archive id is the only dependency: the paper DOM must be gone
-    // before elementFromPoint can see the beast underneath.
-  }, [archiveAnimalId])
+    // The paper DOM must be gone before elementFromPoint can see what is
+    // underneath; the pinned list covers appearing/disappearing papers.
+  }, [archiveAnimalId, pinnedPapers])
 
   function beginBeastDrag(
     event: ReactPointerEvent<HTMLDivElement>,
@@ -904,6 +1188,15 @@ export function OverlayApp() {
         setInteractive(true)
         return
       }
+      // A pinned paper's drag (resizing, selecting text across rows) may
+      // leave the paper; keep receiving events until the button comes up.
+      if (paperGestureRef.current) {
+        if (event.buttons !== 0) {
+          setInteractive(true)
+          return
+        }
+        paperGestureRef.current = false
+      }
       // A carried beast keeps the stage clickable even when the pointer is
       // beyond its edge; losing capture would strand the drag.
       if (dragRef.current) {
@@ -922,21 +1215,41 @@ export function OverlayApp() {
       }
       const target = document.elementFromPoint(event.clientX, event.clientY)
       setInteractive(
-        Boolean(target?.closest('.reminder-art, .reminder-bubble')),
+        Boolean(target?.closest('.reminder-art, .reminder-bubble, .journal')),
       )
+    }
+    const onPaperPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      paperGestureRef.current = Boolean(
+        target instanceof Element &&
+          target.closest('.journal-pinned-paper'),
+      )
+    }
+    const onPaperPointerEnd = () => {
+      paperGestureRef.current = false
     }
     // Safety net if the pointer leaves the stage without a final move
     // landing on empty ground. While an archive is open the backdrop must
     // stay clickable across its whole display.
     const onLeave = () => {
       if (archiveOpenRef.current) return
+      paperGestureRef.current = false
       setInteractive(false)
     }
     window.addEventListener('mousemove', onMove)
+    window.addEventListener('pointerdown', onPaperPointerDown, true)
+    window.addEventListener('pointerup', onPaperPointerEnd, true)
+    window.addEventListener('pointercancel', onPaperPointerEnd, true)
+    window.addEventListener('blur', onPaperPointerEnd)
     document.addEventListener('mouseleave', onLeave)
     return () => {
       window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('pointerdown', onPaperPointerDown, true)
+      window.removeEventListener('pointerup', onPaperPointerEnd, true)
+      window.removeEventListener('pointercancel', onPaperPointerEnd, true)
+      window.removeEventListener('blur', onPaperPointerEnd)
       document.removeEventListener('mouseleave', onLeave)
+      paperGestureRef.current = false
       interactiveRef.current = false
       window.penOverlay?.setInteractive(false)
     }
@@ -1054,10 +1367,50 @@ export function OverlayApp() {
         })}
         <DragPreview />
       </div>
+      {pinnedPapers.length > 0 && (
+        <div
+          className="journal-pinned-layer"
+          role="region"
+          aria-label="钉在屏幕上的档案"
+        >
+          {pinnedPapers
+            .filter((paper) => paper.animalId !== archiveAnimalId)
+            .map((paper) => (
+              <PinnedPaper
+                key={paper.animalId}
+                animalId={paper.animalId}
+                x={paper.x}
+                y={paper.y}
+                viewport={viewport}
+                initialArchive={
+                  archiveSnapshotsRef.current.get(paper.animalId) ?? null
+                }
+                onMoved={movePinnedArchive}
+                onClose={() => closePinnedArchive(paper.animalId)}
+                onTogglePin={() => unpinArchiveToModal(paper.animalId)}
+                onSnapshot={(next) =>
+                  archiveSnapshotsRef.current.set(paper.animalId, next)
+                }
+              />
+            ))}
+        </div>
+      )}
       {archiveAnimalId && (
         <OverlayJournal
+          key={archiveAnimalId}
           animalId={archiveAnimalId}
+          initialArchive={
+            modalRestored
+              ? archiveSnapshotsRef.current.get(archiveAnimalId) ?? null
+              : null
+          }
+          restored={modalRestored}
+          modalPosition={modalPosition}
           onClose={closeArchive}
+          onTogglePin={() => pinArchive(archiveAnimalId)}
+          onSnapshot={(next) =>
+            archiveSnapshotsRef.current.set(archiveAnimalId, next)
+          }
         />
       )}
     </>

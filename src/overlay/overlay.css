@@ -52,7 +52,8 @@ body {
   }
 }
 
-.journal-screen .journal-screen-notice {
+.journal-screen .journal-screen-notice,
+.journal-pinned-paper.journal-screen-notice {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -78,8 +79,89 @@ body {
   font-size: 14px;
 }
 
-/* While the paper is open the herd is paused and cannot be grabbed behind it;
-   the stage's hover code only arms clicks over the paper itself. */
+/* ---------- Pinned archives ---------- */
+
+/* Papers the user pinned down outlive the herd. Each one is an independent
+   little window: the grip in its toolbar moves it, and nothing else orders
+   or stacks it against its neighbours. */
+.journal-pinned-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  pointer-events: none;
+}
+
+.journal-pinned-slot {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(-0.35deg);
+}
+
+.journal-pinned-slot.is-moving {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.journal-pinned-slot .journal:not(.journal-screen-notice) {
+  width: min(460px, calc(100vw - 56px));
+  height: min(560px, calc(100vh - 56px));
+  max-height: calc(100vh - 56px);
+  pointer-events: auto;
+}
+
+.journal-pinned-paper {
+  pointer-events: auto;
+}
+
+.journal-pinned-paper .journal-title {
+  cursor: text;
+}
+
+/* The move grip only exists on pinned papers. */
+.journal-grip {
+  flex: none;
+  width: 20px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  margin-left: -6px;
+  border-radius: 3px;
+  color: rgba(90, 76, 54, 0.5);
+  cursor: grab;
+  touch-action: none;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.journal-grip:hover {
+  color: rgba(60, 45, 25, 0.85);
+  background: rgba(120, 96, 58, 0.08);
+}
+
+.journal-pinned-slot.is-moving .journal-grip {
+  cursor: grabbing;
+}
+
+.journal-grip svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.journal-grip path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+/* A paper that was already on screen before unpinning must not play the
+   modal entrance again — that is the blink this class prevents. */
+.journal-screen .journal.is-restored {
+  animation: none;
+}
+
+/* While the modal paper is open the herd is paused and cannot be grabbed
+   behind it; the stage's hover code only arms clicks over the paper itself. */
 .reminder-herd.is-journal-open .reminder-art .animal-art,
 .reminder-herd.is-journal-open .reminder-bubble {
   pointer-events: none;

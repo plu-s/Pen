@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
   readChecklistItems,
+  type AnimalArchive,
+  type ArchiveCloseNotice,
   type ArchiveEditRequest,
   type ArchiveOpenRequest,
   type ArchiveStatePayload,
@@ -27,6 +29,11 @@ function readAnimalId(value: unknown): string | null {
   return typeof value.animalId === 'string' && value.animalId.length > 0
     ? value.animalId
     : null
+}
+
+function readCloseNotice(value: unknown): ArchiveCloseNotice | null {
+  const animalId = readAnimalId(value)
+  return animalId ? { animalId } : null
 }
 
 function readRemoval(value: unknown): OverlayRemoval | null {
@@ -116,8 +123,11 @@ const api: PenDesktopApi = {
       ipcRenderer.removeListener(IPC_CHANNELS.archiveOpened, handler)
     }
   },
-  onArchiveClosed(listener: () => void): () => void {
-    const handler = () => listener()
+  onArchiveClosed(listener: (notice: ArchiveCloseNotice) => void): () => void {
+    const handler = (_event: unknown, value: unknown) => {
+      const notice = readCloseNotice(value)
+      if (notice) listener(notice)
+    }
     ipcRenderer.on(IPC_CHANNELS.archiveClosed, handler)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.archiveClosed, handler)
@@ -137,6 +147,12 @@ const api: PenDesktopApi = {
   },
   setArchive(state: ArchiveStatePayload): void {
     ipcRenderer.send(IPC_CHANNELS.archiveState, state)
+  },
+  pinArchive(animalId: string, archive?: AnimalArchive | null): void {
+    ipcRenderer.send(
+      IPC_CHANNELS.pinArchive,
+      archive === undefined ? { animalId } : { animalId, archive },
+    )
   },
   setDragPreview(update: DragPreviewUpdate): void {
     ipcRenderer.send(IPC_CHANNELS.dragPreview, update)

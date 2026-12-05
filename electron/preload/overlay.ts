@@ -23,13 +23,35 @@ ipcRenderer.on(IPC_CHANNELS.overlayState, (_event, value) => {
   for (const listener of reminderListeners) listener(latest)
 })
 
-let latestArchive: ArchiveStatePayload | null = null
+/**
+ * The stage may hold several papers at once (a modal one and any number of
+ * pinned ones), so archive state is buffered per animal id rather than as a
+ * single slot. A paper that mounts late still receives the newest echo.
+ */
+const latestArchives = new Map<string, ArchiveStatePayload>()
 const archiveListeners = new Set<(state: ArchiveStatePayload) => void>()
 
 ipcRenderer.on(IPC_CHANNELS.overlayArchiveState, (_event, value) => {
   if (!value || typeof value !== 'object') return
-  latestArchive = value as ArchiveStatePayload
-  for (const listener of archiveListeners) listener(latestArchive)
+  const state = value as ArchiveStatePayload
+  if (typeof state.animalId !== 'string' || state.animalId.length === 0) {
+    return
+  }
+  latestArchives.set(state.animalId, state)
+  for (const listener of archiveListeners) listener(state)
+})
+
+let latestPinnedArchives: string[] = []
+const pinnedArchiveListeners = new Set<(animalIds: string[]) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.overlayPinnedArchives, (_event, value) => {
+  if (!Array.isArray(value)) return
+  latestPinnedArchives = value.filter(
+    (item): item is string => typeof item === 'string' && item.length > 0,
+  )
+  for (const listener of pinnedArchiveListeners) {
+    listener(latestPinnedArchives)
+  }
 })
 
 let latestDragPreview: DragPreviewUpdate | null = null
@@ -66,6 +88,21 @@ const api: PenOverlayApi = {
   closeArchive(): void {
     ipcRenderer.send(IPC_CHANNELS.overlayArchiveClose)
   },
+  pinArchive(animalId: string): void {
+    ipcRenderer.send(IPC_CHANNELS.overlayArchivePin, { animalId })
+  },
+  unpinArchive(animalId: string): void {
+    ipcRenderer.send(IPC_CHANNELS.overlayArchiveUnpin, { animalId })
+  },
+  onPinnedArchives(
+    listener: (animalIds: string[]) => void,
+  ): () => void {
+    pinnedArchiveListeners.add(listener)
+    listener(latestPinnedArchives)
+    return () => {
+      pinnedArchiveListeners.delete(listener)
+    }
+  },
   editArchive(request: ArchiveEditRequest): void {
     ipcRenderer.send(IPC_CHANNELS.overlayArchiveEdit, request)
   },
@@ -74,7 +111,7 @@ const api: PenOverlayApi = {
   ): () => void {
     archiveListeners.add(listener)
     // The state may have landed while the journal was still mounting.
-    if (latestArchive) listener(latestArchive)
+    for (const state of latestArchives.values()) listener(state)
     return () => {
       archiveListeners.delete(listener)
     }
