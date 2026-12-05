@@ -55,7 +55,7 @@ describe('RanchRepository', () => {
     const raw = JSON.parse(
       await readFile(join(dir, 'ranch.json'), 'utf8'),
     ) as { schemaVersion: number }
-    expect(raw.schemaVersion).toBe(1)
+    expect(raw.schemaVersion).toBe(2)
   })
 
   it('saves and reloads the document', async () => {
@@ -103,12 +103,30 @@ describe('RanchRepository', () => {
     const { dir, repository } = await makeRepository()
     await repository.initialize()
     const invalid = {
-      ...documentNamed('坏数据'),
       schemaVersion: 2,
+      pens: 'broken',
+      settings: {},
     } as unknown as RanchDocument
     await expect(repository.save(invalid)).rejects.toThrow()
     const bootstrap = await new RanchRepository(dir).initialize()
     expect(bootstrap.document.pens).toEqual([])
+  })
+
+  it('resets a v1 ranch and keeps it in the backup', async () => {
+    const { dir } = await makeRepository()
+    const legacy = {
+      ...documentNamed('旧圈'),
+      schemaVersion: 1,
+    }
+    await writeFile(
+      join(dir, 'ranch.json'),
+      JSON.stringify(legacy),
+      'utf8',
+    )
+    const bootstrap = await new RanchRepository(dir).initialize()
+    expect(bootstrap.document.pens).toEqual([])
+    expect(bootstrap.warning).toContain('旧版本')
+    expect(await penName(join(dir, 'ranch.json.bak'))).toBe('旧圈')
   })
 
   it('writes synchronously for shutdown paths', async () => {

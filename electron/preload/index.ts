@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
+  readChecklistItems,
   type ArchiveEditRequest,
   type ArchiveOpenRequest,
   type ArchiveStatePayload,
@@ -57,9 +58,10 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
     if (typeof source.title !== 'string') return null
     patch.title = source.title
   }
-  if ('notes' in source) {
-    if (typeof source.notes !== 'string') return null
-    patch.notes = source.notes
+  if ('items' in source) {
+    const items = readChecklistItems(source.items)
+    if (!items) return null
+    patch.items = items
   }
   if ('reminderAt' in source) {
     if (

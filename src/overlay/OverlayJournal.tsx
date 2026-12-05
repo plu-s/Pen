@@ -4,8 +4,8 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import { ANIMAL_TITLE_MAX } from '@shared/ranch'
 import type { AnimalArchive, AnimalArchivePatch } from '@shared/protocol'
-import { ANIMAL_NOTES_MAX, ANIMAL_TITLE_MAX } from '@shared/ranch'
 import {
   formatReminderAt,
   inHours,
@@ -14,12 +14,8 @@ import {
   tomorrowSameTime,
 } from '../lib/reminder'
 import { formatWhen } from '../lib/time'
-import { toggleTaskAt } from '../lib/markdown'
-import { MarkdownView } from '../ui/MarkdownView'
 import { BellIcon } from '../ui/BellIcon'
-
-type NotesMode = 'edit' | 'view'
-type NotesFocus = 'textarea' | 'view'
+import { ChecklistPaper } from '../ui/ChecklistPaper'
 
 interface OverlayJournalProps {
   animalId: string
@@ -34,16 +30,12 @@ interface OverlayJournalProps {
 export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
   const [archive, setArchive] = useState<AnimalArchive | null>(null)
   const [missing, setMissing] = useState(false)
-  const [notesMode, setNotesMode] = useState<NotesMode>('edit')
   const [reminderOpen, setReminderOpen] = useState(false)
   const [reminderDraft, setReminderDraft] = useState('')
   const [reminderError, setReminderError] = useState<string | null>(null)
 
   const titleRef = useRef<HTMLInputElement>(null)
-  const notesRef = useRef<HTMLTextAreaElement>(null)
-  const notesViewRef = useRef<HTMLDivElement>(null)
   const reminderInputRef = useRef<HTMLInputElement>(null)
-  const pendingFocusRef = useRef<NotesFocus | null>(null)
   const focusedOnceRef = useRef(false)
 
   useEffect(() => {
@@ -76,14 +68,6 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
     if (!archive.title) input?.setSelectionRange(0, 0)
     else if (['新牛', '新马'].includes(archive.title)) input?.select()
   }, [archive])
-
-  useEffect(() => {
-    const target = pendingFocusRef.current
-    if (!target) return
-    pendingFocusRef.current = null
-    if (target === 'textarea') notesRef.current?.focus()
-    else notesViewRef.current?.focus()
-  }, [notesMode])
 
   useEffect(() => {
     if (reminderOpen) reminderInputRef.current?.focus()
@@ -120,31 +104,6 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
   const applyPatch = (patch: AnimalArchivePatch) => {
     setArchive((previous) => (previous ? { ...previous, ...patch } : previous))
     window.penOverlay?.editArchive({ animalId, patch })
-  }
-
-  const switchNotesMode = (next: NotesMode, focus: NotesFocus) => {
-    if (next === notesMode) {
-      ;(focus === 'textarea' ? notesRef : notesViewRef).current?.focus()
-      return
-    }
-    pendingFocusRef.current = focus
-    setNotesMode(next)
-  }
-
-  const handleTab = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab' || event.shiftKey) return
-    if (event.nativeEvent.isComposing) return
-    const target = event.target as HTMLElement
-    if (
-      target !== titleRef.current &&
-      target !== notesRef.current &&
-      target !== notesViewRef.current
-    ) {
-      return
-    }
-    event.preventDefault()
-    if (notesMode === 'edit') switchNotesMode('view', 'view')
-    else switchNotesMode('edit', 'textarea')
   }
 
   const reminderAt = archive?.reminderAt ?? null
@@ -219,7 +178,6 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
           className="journal"
           role="dialog"
           aria-label={`${archive.title || '无题'} 的档案`}
-          onKeyDown={handleTab}
         >
           <div className="journal-bar">
             <input
@@ -247,7 +205,11 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  switchNotesMode('edit', 'textarea')
+                  document
+                    .querySelector<HTMLInputElement>(
+                      '.journal-screen .checklist-input',
+                    )
+                    ?.focus()
                 }
               }}
             />
@@ -295,7 +257,7 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
               className="journal-reminder-row"
               role="group"
               aria-label="设置提醒"
-              onKeyDown={(event) => {
+              onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
                 if (event.key === 'Escape') {
                   event.preventDefault()
                   event.stopPropagation()
@@ -304,34 +266,36 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
                 }
               }}
             >
-              <span className="journal-reminder-head">
+              <div className="journal-reminder-head">
                 <BellIcon />
-                {reminderAt !== null
-                  ? `已设：${formatReminderAt(reminderAt)}`
-                  : '到点后，牛马会淡入并出现在屏幕上走动'}
-              </span>
-              <div className="journal-reminder-quick">
-                <button
-                  type="button"
-                  className="reminder-preset"
-                  onClick={() => setReminderPreset(inHours(6))}
-                >
-                  +6 小时
-                </button>
-                <button
-                  type="button"
-                  className="reminder-preset"
-                  onClick={() => setReminderPreset(tomorrowSameTime())}
-                >
-                  明天此时
-                </button>
-                <button
-                  type="button"
-                  className="reminder-preset"
-                  onClick={() => setReminderPreset(inHours(7 * 24))}
-                >
-                  一周后
-                </button>
+                {reminderAt !== null && (
+                  <span className="journal-reminder-status">
+                    已设：{formatReminderAt(reminderAt)}
+                  </span>
+                )}
+                <div className="journal-reminder-quick">
+                  <button
+                    type="button"
+                    className="reminder-preset"
+                    onClick={() => setReminderPreset(inHours(6))}
+                  >
+                    +6 小时
+                  </button>
+                  <button
+                    type="button"
+                    className="reminder-preset"
+                    onClick={() => setReminderPreset(tomorrowSameTime())}
+                  >
+                    明天此时
+                  </button>
+                  <button
+                    type="button"
+                    className="reminder-preset"
+                    onClick={() => setReminderPreset(inHours(7 * 24))}
+                  >
+                    一周后
+                  </button>
+                </div>
               </div>
               <input
                 ref={reminderInputRef}
@@ -391,37 +355,10 @@ export function OverlayJournal({ animalId, onClose }: OverlayJournalProps) {
           )}
 
           <div className="journal-body">
-            {notesMode === 'edit' ? (
-              <textarea
-                ref={notesRef}
-                id="overlay-animal-notes"
-                className="journal-notes"
-                aria-label="草料备注"
-                value={archive.notes}
-                placeholder="支持Markdown格式，Tab键切换显示……"
-                maxLength={ANIMAL_NOTES_MAX}
-                onChange={(event) =>
-                  applyPatch({ notes: event.target.value })
-                }
-              />
-            ) : (
-              <div
-                ref={notesViewRef}
-                className="journal-notes-view"
-                tabIndex={-1}
-                role="region"
-                aria-label="誊清的草料"
-              >
-                <MarkdownView
-                  source={archive.notes}
-                  onToggleTask={(taskIndex) =>
-                    applyPatch({
-                      notes: toggleTaskAt(archive.notes, taskIndex),
-                    })
-                  }
-                />
-              </div>
-            )}
+            <ChecklistPaper
+              items={archive.items}
+              onChange={(items) => applyPatch({ items })}
+            />
           </div>
 
           {archive.done && (

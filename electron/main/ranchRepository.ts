@@ -22,6 +22,7 @@ import { basename, join } from 'node:path'
 import {
   emptyDocument,
   normalizeDocument,
+  RANCH_SCHEMA_VERSION,
   type RanchDocument,
 } from '@shared/ranch'
 import type { BootstrapPayload, SaveResult } from '@shared/protocol'
@@ -44,6 +45,22 @@ function isNotFound(error: unknown): boolean {
       'code' in error &&
       (error as { code?: unknown }).code === 'ENOENT',
   )
+}
+
+/** Read only the schema number, so an obsolete ranch can be reset cleanly. */
+function readSchemaVersion(raw: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null
+    }
+    const version = (parsed as Record<string, unknown>).schemaVersion
+    return typeof version === 'number' && Number.isFinite(version)
+      ? version
+      : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -78,6 +95,20 @@ export class RanchRepository {
       const document = emptyDocument()
       await this.writeDocumentFile(document)
       return { document }
+    }
+
+    // The checklist refactor dropped the old notes/scale model. Rather than
+    // migrate it, start from an empty pasture; writing immediately rotates
+    // the old ranch into `ranch.json.bak` so it is not lost.
+    const version = readSchemaVersion(raw)
+    if (version !== null && version < RANCH_SCHEMA_VERSION) {
+      const document = emptyDocument()
+      await this.writeDocumentFile(document)
+      return {
+        document,
+        warning:
+          '旧版本牧场数据不再兼容，已从空牧场开始（原数据保留在备份中）',
+      }
     }
 
     const primary = this.parse(raw)

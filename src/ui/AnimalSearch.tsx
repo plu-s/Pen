@@ -29,37 +29,38 @@ function findHits(pens: Pen[], rawQuery: string): SearchHit[] {
   const query = rawQuery.trim().toLowerCase()
   if (!query) return []
   const titleHits: SearchHit[] = []
-  const notesHits: SearchHit[] = []
+  const itemHits: SearchHit[] = []
   for (const pen of pens) {
     for (const animal of pen.animals) {
       if (animal.title.toLowerCase().includes(query)) {
         titleHits.push({ pen, animal, titleMatch: true, snippet: null })
         continue
       }
-      const index = animal.notes.toLowerCase().indexOf(query)
-      if (index >= 0) {
+      for (const item of animal.items) {
+        const text = item.text
+        const index = text.toLowerCase().indexOf(query)
+        if (index < 0) continue
         const start = Math.max(0, index - 14)
-        const end = Math.min(
-          animal.notes.length,
-          index + query.length + 28,
-        )
+        const end = Math.min(text.length, index + query.length + 28)
         const prefix = start > 0 ? '…' : ''
-        const suffix = end < animal.notes.length ? '…' : ''
+        const suffix = end < text.length ? '…' : ''
         const markStart = prefix.length + (index - start)
-        notesHits.push({
+        itemHits.push({
           pen,
           animal,
           titleMatch: false,
           snippet: {
-            text: prefix + animal.notes.slice(start, end) + suffix,
+            text: prefix + text.slice(start, end) + suffix,
             markStart,
             markEnd: markStart + query.length,
           },
         })
+        // One row per animal is enough; the first matching item wins.
+        break
       }
     }
   }
-  return [...titleHits, ...notesHits]
+  return [...titleHits, ...itemHits]
 }
 
 function Marked({

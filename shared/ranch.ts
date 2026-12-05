@@ -5,13 +5,21 @@
 
 export type AnimalKind = 'cow' | 'horse'
 
+/** One row of the animal's checklist. Rows are always todos. */
+export interface ChecklistItem {
+  id: string
+  text: string
+  done: boolean
+  /** 0 = top level, 1 = child, 2 = grandchild. */
+  level: number
+}
+
 export interface Animal {
   id: string
   kind: AnimalKind
   title: string
-  notes: string
-  /** Body size: doubles as task progress. Max size means completed. */
-  scale: number
+  /** The task's steps. Progress and body size are derived from these. */
+  items: ChecklistItem[]
   /** Persisted temper, 0 (calm) to 1 (furious). Changed only by long-press. */
   temper: number
   /** Epoch milliseconds of the animal's reminder, or null when none is set. */
@@ -40,14 +48,13 @@ export interface JournalSize {
 export interface RanchSettings {
   soundEnabled: boolean
   journalSize: JournalSize | null
-  wheelHintDismissed: boolean
   /** The first-run guide has been completed or skipped. */
   onboardingDone: boolean
 }
 
 /** The single document persisted in the desktop data file. */
 export interface RanchDocument {
-  schemaVersion: 1
+  schemaVersion: 2
   updatedAt: string
   pens: Pen[]
   settings: RanchSettings
@@ -57,18 +64,17 @@ export const WORLD_WIDTH = 3600
 export const WORLD_HEIGHT = 2400
 export const DEFAULT_PEN_RADIUS = 168
 export const MAX_PEN_RADIUS = 460
+/** Smallest body size: an animal with an empty or entirely unchecked list. */
 export const ANIMAL_SCALE_MIN = 0.65
-/**
- * Full size (a finished task). Chosen at the old progress gauge's fourth
- * dot: the previous maximum (the fifth dot) read as too bulky for a
- * contented animal. Data saved above this value is clamped on load.
- */
+/** Full size: every non-empty checklist row is checked. */
 export const ANIMAL_SCALE_MAX = 1.5
-/** Hard cap on notes; mirrored by the journal textarea's maxLength. */
-export const ANIMAL_NOTES_MAX = 5000
 export const ANIMAL_TITLE_MAX = 200
+export const ANIMAL_ITEM_TEXT_MAX = 500
+export const ANIMAL_ITEMS_MAX = 500
+/** Three levels including the top one: 0, 1 and 2. */
+export const CHECKLIST_MAX_LEVEL = 2
 
-export const RANCH_SCHEMA_VERSION = 1 as const
+export const RANCH_SCHEMA_VERSION = 2 as const
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -82,6 +88,45 @@ function fallbackSeed(index: number): number {
   return (index * 2654435761) >>> 0
 }
 
+export interface AnimalProgress {
+  /** Checked non-empty rows. */
+  done: number
+  /** Non-empty rows; empty draft rows never count. */
+  total: number
+  ratio: number
+  /** A task with no rows is not complete; all non-empty rows checked is. */
+  complete: boolean
+}
+
+/** Progress is the checklist ratio; the body size follows it continuously. */
+export function animalProgress(
+  animal: Pick<Animal, 'items'>,
+): AnimalProgress {
+  let done = 0
+  let total = 0
+  for (const item of animal.items) {
+    if (item.text.trim() === '') continue
+    total += 1
+    if (item.done) done += 1
+  }
+  const ratio = total > 0 ? done / total : 0
+  return { done, total, ratio, complete: total > 0 && done === total }
+}
+
+export function isAnimalDone(animal: Pick<Animal, 'items'>): boolean {
+  return animalProgress(animal).complete
+}
+
+/**
+ * SVG body scale. The art is a vector with a fixed viewBox, so any value in
+ * this range renders continuously; the CSS transform transition smooths the
+ * step between two checklist states.
+ */
+export function animalScale(animal: Pick<Animal, 'items'>): number {
+  const { ratio } = animalProgress(animal)
+  return ANIMAL_SCALE_MIN + (ANIMAL_SCALE_MAX - ANIMAL_SCALE_MIN) * ratio
+}
+
 /**
  * A reminder is a plain epoch-ms timestamp. Anything non-numeric, non-finite
  * or outside a sane calendar range is treated as "no reminder" rather than
@@ -93,6 +138,47 @@ function normalizeReminderAt(value: unknown): number | null {
   return Math.round(value)
 }
 
+/** Forgiving load-time normalisation of one animal's checklist. */
+export function normalizeChecklistItems(raw: unknown): ChecklistItem[] {
+  if (!Array.isArray(raw)) return []
+  const items: ChecklistItem[] = []
+  const seen = new Set<string>()
+  raw.forEach((entry, index) => {
+    if (items.length >= ANIMAL_ITEMS_MAX) return
+    if (!entry || typeof entry !== 'object') return
+    const source = entry as Record<string, unknown>
+    let id =
+      typeof source.id === 'string' && source.id.length > 0
+        ? source.id.slice(0, 200)
+        : `item-${index}`
+    while (seen.has(id)) id = `${id}-${index}`
+    const text =
+      typeof source.text === 'string'
+        ? source.text.slice(0, ANIMAL_ITEM_TEXT_MAX)
+        : ''
+    const level = Math.min(
+      CHECKLIST_MAX_LEVEL,
+      Math.max(0, Math.trunc(numeric(source.level, 0))),
+    )
+    seen.add(id)
+    items.push({
+      id,
+      text,
+      done: source.done === true && text.trim() !== '',
+      level,
+    })
+  })
+  // Keep the hierarchy well-formed: the first row is top level and a row can
+  // only be one level deeper than the row before it.
+  let previousLevel = 0
+  items.forEach((item, index) => {
+    item.level =
+      index === 0 ? 0 : Math.min(item.level, previousLevel + 1)
+    previousLevel = item.level
+  })
+  return items
+}
+
 function normalizeAnimal(raw: unknown, index: number): Animal | null {
   if (!raw || typeof raw !== 'object') return null
   const source = raw as Record<string, unknown>
@@ -101,21 +187,11 @@ function normalizeAnimal(raw: unknown, index: number): Animal | null {
   }
   const kind: AnimalKind = source.kind === 'horse' ? 'horse' : 'cow'
   const createdAt = numeric(source.createdAt, Date.now())
-  const wasDone = source.done === true
-  const scale = wasDone
-    ? ANIMAL_SCALE_MAX
-    : clamp(numeric(source.scale, 1), ANIMAL_SCALE_MIN, ANIMAL_SCALE_MAX)
   return {
     id: source.id,
     kind,
     title: source.title.slice(0, ANIMAL_TITLE_MAX),
-    notes:
-      typeof source.notes === 'string'
-        ? source.notes.slice(0, ANIMAL_NOTES_MAX)
-        : '',
-    scale,
-    // A full animal is content, but its temper is kept so it comes back if
-    // the animal is made hungry again.
+    items: normalizeChecklistItems(source.items),
     temper: clamp(numeric(source.temper, 0), 0, 1),
     reminderAt: normalizeReminderAt(source.reminderAt),
     seed: numeric(source.seed, fallbackSeed(index + 1)),
@@ -170,7 +246,6 @@ function normalizeSettings(raw: unknown): RanchSettings {
   return {
     soundEnabled: source.soundEnabled !== false,
     journalSize: normalizeJournalSize(source.journalSize),
-    wheelHintDismissed: source.wheelHintDismissed === true,
     onboardingDone: source.onboardingDone === true,
   }
 }
@@ -183,7 +258,6 @@ export function emptyDocument(now = new Date()): RanchDocument {
     settings: {
       soundEnabled: true,
       journalSize: null,
-      wheelHintDismissed: false,
       onboardingDone: false,
     },
   }
@@ -199,7 +273,8 @@ export interface RanchDocumentResult {
 /**
  * Validate and normalise a document read from disk. Invalid pens or animals
  * are dropped (and reported); a document that is not an object, lacks a pen
- * list, or comes from a newer schema is rejected outright.
+ * list, or comes from a newer schema is rejected outright. Schema v1 data is
+ * intentionally not migrated: it yields an empty ranch.
  */
 export function normalizeDocument(
   raw: unknown,
@@ -220,6 +295,10 @@ export function normalizeDocument(
       warnings,
       error: '数据文件来自更新版本，暂不支持',
     }
+  }
+  if (version < RANCH_SCHEMA_VERSION) {
+    warnings.push('旧版本牧场数据不再兼容，已从空牧场开始')
+    return { document: emptyDocument(now), warnings }
   }
   if (!Array.isArray(source.pens)) {
     return { document: emptyDocument(now), warnings, error: '数据文件缺少牛马圈' }

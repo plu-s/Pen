@@ -34,7 +34,8 @@ body {
 }
 
 .journal-screen .journal {
-  width: min(780px, calc(100vw - 56px));
+  width: min(460px, calc(100vw - 56px));
+  height: min(560px, calc(100vh - 56px));
   max-height: calc(100vh - 56px);
   pointer-events: auto;
   animation: journal-on-screen-in 260ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
@@ -57,6 +58,7 @@ body {
   justify-content: center;
   gap: 16px;
   width: auto;
+  height: auto;
   min-width: 260px;
   min-height: 120px;
   padding: 26px 32px;

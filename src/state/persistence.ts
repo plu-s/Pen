@@ -1,4 +1,7 @@
-import type { RanchDocument } from '@shared/ranch'
+import {
+  RANCH_SCHEMA_VERSION,
+  type RanchDocument,
+} from '@shared/ranch'
 import { bootstrap, desktopApi } from './boot'
 import { getSettings, subscribeSettings } from './settings'
 import { useFieldStore } from './store'
@@ -29,7 +32,7 @@ function buildDocument(): RanchDocument {
         : pen,
     )
   return {
-    schemaVersion: 1,
+    schemaVersion: RANCH_SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
     pens,
     settings: getSettings(),

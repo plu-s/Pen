@@ -1,11 +1,40 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ANIMAL_ITEM_TEXT_MAX,
   ANIMAL_SCALE_MAX,
   ANIMAL_SCALE_MIN,
+  animalProgress,
+  animalScale,
   emptyDocument,
+  isAnimalDone,
   normalizeDocument,
+  type Animal,
+  type ChecklistItem,
   type RanchDocument,
 } from './ranch'
+
+function item(
+  id: string,
+  text: string,
+  done = false,
+  level = 0,
+): ChecklistItem {
+  return { id, text, done, level }
+}
+
+function animalWith(items: ChecklistItem[]): Animal {
+  return {
+    id: 'animal-1',
+    kind: 'cow',
+    title: '测试牛',
+    items,
+    temper: 0.2,
+    reminderAt: null,
+    seed: 7,
+    createdAt: 1,
+    updatedAt: 2,
+  }
+}
 
 function documentWithPen(): RanchDocument {
   const document = emptyDocument()
@@ -18,18 +47,10 @@ function documentWithPen(): RanchDocument {
       y: 1200,
       radius: 168,
       animals: [
-        {
-          id: 'animal-1',
-          kind: 'cow',
-          title: '测试牛',
-          notes: '备注',
-          scale: 1.2,
-          temper: 0.2,
-          reminderAt: null,
-          seed: 7,
-          createdAt: 1,
-          updatedAt: 2,
-        },
+        animalWith([
+          item('item-a', '买番茄苗'),
+          item('item-b', '搭豆角架', true, 1),
+        ]),
       ],
       createdAt: 1,
     },
@@ -37,8 +58,70 @@ function documentWithPen(): RanchDocument {
   return document
 }
 
+describe('checklist progress', () => {
+  it('treats an empty or draft-only list as not started', () => {
+    const empty = animalWith([])
+    const draft = animalWith([item('draft', '   '), item('draft-2', '')])
+    for (const animal of [empty, draft]) {
+      const progress = animalProgress(animal)
+      expect(progress).toEqual({
+        done: 0,
+        total: 0,
+        ratio: 0,
+        complete: false,
+      })
+      expect(animalScale(animal)).toBe(ANIMAL_SCALE_MIN)
+      expect(isAnimalDone(animal)).toBe(false)
+    }
+  })
+
+  it('counts checked non-empty rows and ignores empty drafts', () => {
+    const animal = animalWith([
+      item('a', '甲'),
+      item('b', '乙', true),
+      item('empty', ''),
+      item('spaces', '   '),
+    ])
+    expect(animalProgress(animal)).toEqual({
+      done: 1,
+      total: 2,
+      ratio: 0.5,
+      complete: false,
+    })
+    expect(animalScale(animal)).toBeCloseTo(
+      (ANIMAL_SCALE_MIN + ANIMAL_SCALE_MAX) / 2,
+    )
+  })
+
+  it('is complete and full-sized only when every row is checked', () => {
+    const half = animalWith([
+      item('a', '甲', true),
+      item('b', '乙'),
+    ])
+    const done = animalWith([
+      item('a', '甲', true),
+      item('b', '乙', true),
+    ])
+    expect(isAnimalDone(half)).toBe(false)
+    expect(isAnimalDone(done)).toBe(true)
+    expect(animalScale(done)).toBe(ANIMAL_SCALE_MAX)
+  })
+
+  it('counts parent and child rows independently', () => {
+    const animal = animalWith([
+      item('parent', '整件事', true),
+      item('child', '子步骤', false, 1),
+    ])
+    expect(animalProgress(animal)).toMatchObject({
+      done: 1,
+      total: 2,
+      complete: false,
+    })
+  })
+})
+
 describe('ranch document', () => {
-  it('round-trips a valid document', () => {
+  it('round-trips a valid v2 document', () => {
     const document = documentWithPen()
     const result = normalizeDocument(JSON.parse(JSON.stringify(document)))
     expect(result.error).toBeUndefined()
@@ -46,9 +129,9 @@ describe('ranch document', () => {
     expect(result.document.settings).toEqual(document.settings)
   })
 
-  it('normalises out-of-range progress and missing settings', () => {
+  it('normalises item ids, text, levels and hierarchy', () => {
     const raw = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       updatedAt: '2026-12-02T00:00:00.000Z',
       pens: [
         {
@@ -64,8 +147,20 @@ describe('ranch document', () => {
               id: 'animal-1',
               kind: 'horse',
               title: '马',
-              scale: 99,
               createdAt: 1,
+              items: [
+                { id: 'same', text: '甲', done: true, level: 2 },
+                { id: 'same', text: '乙', done: true, level: 2 },
+                { text: '丙', done: false, level: 9 },
+                { id: '', text: '丁', done: true, level: 0 },
+                {
+                  id: 'long',
+                  text: 'x'.repeat(ANIMAL_ITEM_TEXT_MAX + 80),
+                  done: true,
+                  level: 1,
+                },
+                'bad',
+              ],
             },
           ],
         },
@@ -73,13 +168,26 @@ describe('ranch document', () => {
     }
     const result = normalizeDocument(raw)
     expect(result.error).toBeUndefined()
-    expect(result.document.pens[0].radius).toBe(460)
-    expect(result.document.pens[0].animals[0].scale).toBe(ANIMAL_SCALE_MAX)
-    expect(result.document.pens[0].animals[0].notes).toBe('')
-    expect(result.document.settings.soundEnabled).toBe(true)
-    expect(result.document.settings.wheelHintDismissed).toBe(false)
-    // A pre-guide document that already has a pen belongs to an old user.
-    expect(result.document.settings.onboardingDone).toBe(true)
+    const pen = result.document.pens[0]
+    expect(pen.radius).toBe(460)
+    const items = pen.animals[0].items
+    expect(items).toHaveLength(5)
+    expect(items.map((entry) => entry.level)).toEqual([0, 1, 2, 0, 1])
+    expect(new Set(items.map((entry) => entry.id)).size).toBe(5)
+    expect(items[0].text).toBe('甲')
+    expect(items[2].text).toBe('丙')
+    expect(items[4].text).toHaveLength(ANIMAL_ITEM_TEXT_MAX)
+  })
+
+  it('clears a checked row when its text is blank', () => {
+    const document = documentWithPen()
+    document.pens[0].animals[0].items = [
+      item('blank', '   ', true),
+    ]
+    const result = normalizeDocument(
+      JSON.parse(JSON.stringify(document)),
+    )
+    expect(result.document.pens[0].animals[0].items[0].done).toBe(false)
   })
 
   it('keeps valid reminder timestamps and drops invalid ones', () => {
@@ -108,13 +216,38 @@ describe('ranch document', () => {
     }
     const result = normalizeDocument(raw)
     expect(
-      result.document.pens[0].animals.map((item) => item.reminderAt),
+      result.document.pens[0].animals.map((entry) => entry.reminderAt),
     ).toEqual([null, null, null, null])
   })
 
-  it('keeps the guide available for a legacy empty pasture', () => {
+  it('resets a v1 ranch instead of migrating it', () => {
     const result = normalizeDocument({
       schemaVersion: 1,
+      pens: [
+        {
+          id: 'old-pen',
+          name: '旧圈',
+          animals: [
+            {
+              id: 'old-animal',
+              kind: 'cow',
+              title: '旧牛',
+              notes: '# Old',
+              scale: 1.2,
+            },
+          ],
+        },
+      ],
+      settings: {},
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.document.pens).toEqual([])
+    expect(result.warnings.join('')).toContain('旧版本')
+  })
+
+  it('keeps the guide available for an empty v2 pasture', () => {
+    const result = normalizeDocument({
+      schemaVersion: 2,
       pens: [],
       settings: {},
     })
@@ -129,22 +262,6 @@ describe('ranch document', () => {
     expect(result.document.settings.onboardingDone).toBe(false)
   })
 
-  it('clamps tiny progress to the minimum', () => {
-    const raw = {
-      ...documentWithPen(),
-      pens: [
-        {
-          ...documentWithPen().pens[0],
-          animals: [
-            { ...documentWithPen().pens[0].animals[0], scale: -5 },
-          ],
-        },
-      ],
-    }
-    const result = normalizeDocument(raw)
-    expect(result.document.pens[0].animals[0].scale).toBe(ANIMAL_SCALE_MIN)
-  })
-
   it('drops damaged pens but keeps the rest', () => {
     const raw = {
       ...documentWithPen(),
@@ -157,7 +274,7 @@ describe('ranch document', () => {
 
   it('rejects a newer schema instead of losing data silently', () => {
     const result = normalizeDocument({
-      schemaVersion: 2,
+      schemaVersion: 3,
       pens: [],
       settings: {},
     })

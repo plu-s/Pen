@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { playCue } from '../audio/sound'
+import { playComplete, playCue } from '../audio/sound'
 import { clamp, randomSeed, uid } from '../lib/random'
 import {
   DEFAULT_PEN_RADIUS,
@@ -16,18 +16,22 @@ import {
   relaxPens,
 } from '../world/geometry'
 import {
-  ANIMAL_NOTES_MAX,
   ANIMAL_SCALE_MAX,
   ANIMAL_SCALE_MIN,
   ANIMAL_TITLE_MAX,
+  animalScale,
+  isAnimalDone,
+  normalizeChecklistItems,
   type Animal,
   type AnimalKind,
+  type ChecklistItem,
   type Pen,
 } from '@shared/ranch'
+import { newChecklistItem } from '../lib/checklist'
 import type { ConfirmRequest } from './types'
 import { bootstrapDocument } from './boot'
 
-export { ANIMAL_NOTES_MAX, ANIMAL_SCALE_MAX, ANIMAL_SCALE_MIN }
+export { ANIMAL_SCALE_MAX, ANIMAL_SCALE_MIN, isAnimalDone }
 
 export const PASTURE_FULL_MESSAGE =
   '牧场已经满了：牛马圈面积达到上限。先拆掉一些牛马圈，再创建或扩大吧。'
@@ -78,14 +82,13 @@ export interface FieldStore {
   updateAnimal: (
     penId: string,
     animalId: string,
-    patch: { title?: string; notes?: string },
+    patch: { title?: string; items?: ChecklistItem[] },
   ) => void
   setAnimalReminder: (
     penId: string,
     animalId: string,
     reminderAt: number | null,
   ) => void
-  setAnimalScale: (penId: string, animalId: string, scale: number) => void
   setAnimalTemper: (penId: string, animalId: string, temper: number) => void
   focusPen: (id: string | null) => void
   openJournal: (id: string | null) => void
@@ -113,11 +116,6 @@ function updatePen(
   return pens.map((pen) => (pen.id === penId ? update(pen) : pen))
 }
 
-/** Progress is body size: a fully grown animal has finished its task. */
-export function isAnimalDone(animal: Animal): boolean {
-  return animal.scale >= ANIMAL_SCALE_MAX - 0.001
-}
-
 /**
  * Whether one more animal would leave the herd without breathing room.
  * Each animal claims an area proportional to its scale squared; the pen's
@@ -127,7 +125,7 @@ export function isPenCrowded(pen: Pen): boolean {
   const innerRadius = penRadius(pen) * 0.74
   const capacity = Math.max(1, (innerRadius / 52) ** 2 * 0.8)
   const used = pen.animals.reduce(
-    (sum, animal) => sum + animal.scale * animal.scale,
+    (sum, animal) => sum + animalScale(animal) ** 2,
     0,
   )
   return used + 1 > capacity
@@ -361,9 +359,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           id: uid(),
           kind,
           title: '',
-          notes: '',
-          // A new task starts at the smallest body/progress tier.
-          scale: ANIMAL_SCALE_MIN,
+          // A fresh task starts with one empty checklist row to type into.
+          items: [newChecklistItem()],
           temper: 0,
           reminderAt: null,
           seed: randomSeed(),
@@ -409,29 +406,30 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       },
 
       updateAnimal: (penId, animalId, patch) => {
-        const now = Date.now()
         const state = get()
+        const pen = state.pens.find((item) => item.id === penId)
+        const animal = pen?.animals.find((item) => item.id === animalId)
+        if (!pen || !animal) return
+        const now = Date.now()
+        const nextAnimal: Animal = {
+          ...animal,
+          title:
+            patch.title !== undefined
+              ? patch.title.slice(0, ANIMAL_TITLE_MAX)
+              : animal.title,
+          items:
+            patch.items !== undefined
+              ? normalizeChecklistItems(patch.items)
+              : animal.items,
+          updatedAt: now,
+        }
         const named =
           patch.title !== undefined && patch.title.trim().length > 0
         set({
-          pens: updatePen(state.pens, penId, (pen) => ({
-            ...pen,
-            animals: pen.animals.map((animal) =>
-              animal.id === animalId
-                ? {
-                    ...animal,
-                    ...patch,
-                    title:
-                      patch.title !== undefined
-                        ? patch.title.slice(0, ANIMAL_TITLE_MAX)
-                        : animal.title,
-                    notes:
-                      patch.notes !== undefined
-                        ? patch.notes.slice(0, ANIMAL_NOTES_MAX)
-                        : animal.notes,
-                    updatedAt: now,
-                  }
-                : animal,
+          pens: updatePen(state.pens, penId, (current) => ({
+            ...current,
+            animals: current.animals.map((item) =>
+              item.id === animalId ? nextAnimal : item,
             ),
           })),
           draftAnimalId:
@@ -439,6 +437,9 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
               ? null
               : state.draftAnimalId,
         })
+        if (!isAnimalDone(animal) && isAnimalDone(nextAnimal)) {
+          playComplete(nextAnimal.kind)
+        }
       },
 
       setAnimalTemper: (penId, animalId, temper) => {
@@ -484,26 +485,6 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                     updatedAt: Date.now(),
                   }
                 : item,
-            ),
-          })),
-        })
-      },
-
-      setAnimalScale: (penId, animalId, scale) => {
-        const next = Math.round(
-          clamp(scale, ANIMAL_SCALE_MIN, ANIMAL_SCALE_MAX) * 100,
-        ) / 100
-        set({
-          pens: updatePen(get().pens, penId, (pen) => ({
-            ...pen,
-            animals: pen.animals.map((animal) =>
-              animal.id === animalId
-                ? {
-                    ...animal,
-                    scale: next,
-                    updatedAt: Date.now(),
-                  }
-                : animal,
             ),
           })),
         })

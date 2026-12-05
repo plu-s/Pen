@@ -8,21 +8,15 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
-  ANIMAL_SCALE_MAX,
-  ANIMAL_SCALE_MIN,
   MOVE_VIEW_MESSAGE,
   NO_ROOM_MESSAGE,
   PASTURE_FULL_MESSAGE,
   findAnimal,
-  isAnimalDone,
   useFieldStore,
 } from '../state/store'
+import { animalProgress } from '@shared/ranch'
 import type { Animal, Pen } from '../state/types'
 import { clamp } from '../lib/random'
-import {
-  playComplete,
-  playMunch,
-} from '../audio/sound'
 import {
   DEFAULT_PEN_RADIUS,
   WORLD_HEIGHT,
@@ -42,7 +36,6 @@ import { Rancher, RancherMenu, type ViewBounds } from './Rancher'
 import { SceneOverlays } from '../ui/SceneOverlays'
 import { PenSidebar } from '../ui/PenSidebar'
 import { AnimalBubbles } from '../ui/AnimalBubbles'
-import { dismissWheelHint, getSettings } from '../state/settings'
 
 interface Camera {
   x: number
@@ -59,10 +52,6 @@ const CAMERA_IDLE_MS = 200
 const PEN_SIDEBAR_GAP = 16
 /** Keep a focused pen clear of the window-control strip along the top. */
 const TITLEBAR_SAFE_TOP = 40
-
-function readWheelHintDismissed(): boolean {
-  return getSettings().wheelHintDismissed
-}
 
 function minZoomFor(width: number, height: number) {
   if (!width || !height) return MIN_ZOOM
@@ -240,8 +229,9 @@ function findFreeSpot(
   return null
 }
 
-function AnimalHoverTag({ animal, hint }: { animal: Animal; hint?: boolean }) {
+function AnimalHoverTag({ animal }: { animal: Animal }) {
   const ref = useRef<HTMLDivElement>(null)
+  const progress = animalProgress(animal)
 
   useEffect(() => {
     let frame = 0
@@ -297,7 +287,13 @@ function AnimalHoverTag({ animal, hint }: { animal: Animal; hint?: boolean }) {
       <span className="hover-tag-title" style={{ fontFamily: '"KaiTi", serif' }}>
         {animal.title || '无题'}
       </span>
-      {hint && <span className="hover-tag-hint">滚轮停在身上可调进度</span>}
+      {progress.total > 0 && (
+        <span className="hover-tag-progress">
+          {progress.complete
+            ? '已吃饱'
+            : `${progress.done}/${progress.total}`}
+        </span>
+      )}
     </div>
   )
 }
@@ -355,7 +351,6 @@ export function World() {
     moved: boolean
   } | null>(null)
   const hoverFrameRef = useRef(0)
-  const gaugeTimerRef = useRef<number | undefined>(undefined)
   const pensRef = useRef(pens)
   pensRef.current = pens
   const overviewCameraRef = useRef<Camera | null>(null)
@@ -369,15 +364,6 @@ export function World() {
 
   const [dimensions, setDimensions] = useState({ w: 0, h: 0 })
   const [hoveredAnimalId, setHoveredAnimalId] = useState<string | null>(null)
-  const [wheelHintDismissed, setWheelHintDismissed] =
-    useState(readWheelHintDismissed)
-  const wheelHintRef = useRef(wheelHintDismissed)
-  wheelHintRef.current = wheelHintDismissed
-  const [gauge, setGauge] = useState<{
-    x: number
-    y: number
-    scale: number
-  } | null>(null)
 
   const getViewBounds = useCallback((): ViewBounds | null => {
     const { w, h } = sizeRef.current
@@ -724,16 +710,6 @@ export function World() {
     }
   }, [])
 
-  const setGaugeFor = useCallback((x: number, y: number, scale: number) => {
-    setGauge({ x, y, scale })
-    window.clearTimeout(gaugeTimerRef.current)
-    gaugeTimerRef.current = window.setTimeout(() => setGauge(null), 1200)
-  }, [])
-
-  useEffect(() => {
-    return () => window.clearTimeout(gaugeTimerRef.current)
-  }, [])
-
   useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
@@ -741,43 +717,7 @@ export function World() {
       const target = event.target as Element | null
       if (!target) return
       if (target.closest('[data-ui]')) return
-      const animalElement = target.closest('.animal') as HTMLElement | null
       const state = useFieldStore.getState()
-
-      if (animalElement) {
-        event.preventDefault()
-        const animalId = animalElement.dataset.animalId
-        const penId = animalElement.dataset.penId
-        if (!animalId || !penId) return
-        const pen = state.pens.find((item) => item.id === penId)
-        const animal = pen?.animals.find((item) => item.id === animalId)
-        if (!animal) return
-        const delta = clamp(-event.deltaY * 0.0011, -0.1, 0.1)
-        const next = clamp(
-          animal.scale + delta,
-          ANIMAL_SCALE_MIN,
-          ANIMAL_SCALE_MAX,
-        )
-        const wasDone = isAnimalDone(animal)
-        if (state.penMenuId) state.setPenMenu(null)
-        state.setAnimalScale(penId, animalId, next)
-        // The first wheel-on-animal doubles as the discoverability lesson:
-        // once the user has done it, the hover hint goes away for good.
-        if (!wheelHintRef.current) {
-          wheelHintRef.current = true
-          dismissWheelHint()
-          setWheelHintDismissed(true)
-        }
-        playMunch(
-          (next - ANIMAL_SCALE_MIN) / (ANIMAL_SCALE_MAX - ANIMAL_SCALE_MIN),
-        )
-        if (!wasDone && next >= ANIMAL_SCALE_MAX - 0.001) {
-          playComplete(animal.kind)
-        }
-        setGaugeFor(event.clientX, event.clientY, next)
-        return
-      }
-
       event.preventDefault()
       if (state.penMenuId) state.setPenMenu(null)
       setHoveredAnimalId((previous) => (previous ? null : previous))
@@ -785,7 +725,7 @@ export function World() {
     }
     viewport.addEventListener('wheel', onWheel, { passive: false })
     return () => viewport.removeEventListener('wheel', onWheel)
-  }, [setGaugeFor, wheelZoom])
+  }, [wheelZoom])
 
   useEffect(() => {
     const isTypingTarget = (target: EventTarget | null) => {
@@ -978,17 +918,6 @@ export function World() {
       : null
   const showSelected = selected && !overlayOpen ? selected : null
 
-  const dotCount = gauge
-    ? Math.max(
-        1,
-        Math.round(
-          ((gauge.scale - ANIMAL_SCALE_MIN) /
-            (ANIMAL_SCALE_MAX - ANIMAL_SCALE_MIN)) *
-            4,
-        ) + 1,
-      )
-    : 0
-
   return (
     <>
       <div
@@ -1049,34 +978,7 @@ export function World() {
           <AnimalHoverTag
             key={`hover-${showHover.animal.id}`}
             animal={showHover.animal}
-            hint={!wheelHintDismissed}
           />
-        )}
-
-        {gauge && (
-          <div
-            className="weight-tag"
-            style={{
-              left: Math.min(gauge.x + 22, window.innerWidth - 150),
-              top: Math.min(gauge.y + 20, window.innerHeight - 58),
-            }}
-            aria-hidden="true"
-          >
-            <span
-              className="weight-label"
-              style={{ fontFamily: '"KaiTi", serif' }}
-            >
-              进度
-            </span>
-            <span className="ink-dots">
-              {[0, 1, 2, 3, 4].map((index) => (
-                <i
-                  key={index}
-                  className={index < dotCount ? 'is-filled' : ''}
-                />
-              ))}
-            </span>
-          </div>
         )}
       </div>
 

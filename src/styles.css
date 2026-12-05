@@ -58,6 +58,14 @@ textarea {
   background: rgba(244, 236, 208, 0.4);
 }
 
+/* The global cream highlight disappears against the journal's cream cloth.
+   On the animal's paper, use a warm seal-red wash so selected text is
+   clearly visible while editing titles and checklist rows. */
+.journal ::selection {
+  background: rgba(178, 58, 43, 0.5);
+  color: #2f2313;
+}
+
 :focus-visible {
   outline: 2px dashed rgba(246, 240, 218, 0.85);
   outline-offset: 3px;
@@ -1822,8 +1830,8 @@ textarea {
   color: #392c1a;
 }
 
-/* One-time affordance hint under the animal's name tag. */
-.hover-tag-hint {
+/* Checklist progress under the animal's name tag. */
+.hover-tag-progress {
   font-size: 10.5px;
   letter-spacing: 0.06em;
   color: #a08c6c;
@@ -1854,46 +1862,6 @@ textarea {
   pointer-events: none;
 }
 
-.weight-tag {
-  position: fixed;
-  z-index: 65;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 12px;
-  border-radius: 4px;
-  background: rgba(38, 45, 26, 0.8);
-  color: var(--chalk);
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  box-shadow: 0 8px 22px rgba(22, 26, 14, 0.32);
-  backdrop-filter: blur(2px);
-  pointer-events: none;
-}
-
-.weight-label {
-  font-size: 13px;
-}
-
-.ink-dots {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.ink-dots i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  border: 1px solid rgba(247, 240, 218, 0.65);
-  display: block;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.ink-dots i.is-filled {
-  background: #f0e3ba;
-  border-color: #f0e3ba;
-}
-
 /* ---------- Overlays & paper ---------- */
 
 .overlay {
@@ -1916,27 +1884,67 @@ textarea {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(820px, 94vw);
+  width: min(480px, 94vw);
+  height: min(560px, calc(100vh - 64px));
   max-height: calc(100vh - 64px);
   overflow: hidden;
-  padding: 22px 30px 16px;
+  padding: 22px 26px 16px;
   color: #3a2d1b;
+  /* A warm linen/canvas cloth: fine warp and weft threads over the same
+     paper wash the ranch's signs and sidebars use. */
   background-color: var(--paper);
-  background-image: linear-gradient(
-      166deg,
-      rgba(255, 253, 243, 0.9),
-      rgba(238, 225, 198, 0.72)
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(116, 92, 56, 0.045) 0px,
+      rgba(116, 92, 56, 0.045) 1px,
+      transparent 1px,
+      transparent 4px
     ),
     repeating-linear-gradient(
-      92deg,
-      rgba(149, 122, 77, 0.035) 0px,
-      rgba(149, 122, 77, 0.035) 1px,
+      90deg,
+      rgba(116, 92, 56, 0.035) 0px,
+      rgba(116, 92, 56, 0.035) 1px,
       transparent 1px,
-      transparent 5px
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.055) 0px,
+      rgba(255, 255, 255, 0.055) 1px,
+      transparent 1px,
+      transparent 7px
+    ),
+    linear-gradient(
+      168deg,
+      rgba(255, 251, 240, 0.94),
+      rgba(236, 221, 191, 0.9)
+    ),
+    radial-gradient(
+      ellipse at 18% 12%,
+      rgba(255, 255, 255, 0.28),
+      transparent 58%
+    ),
+    radial-gradient(
+      ellipse at 82% 88%,
+      rgba(142, 112, 66, 0.09),
+      transparent 64%
     );
+  border: 1px solid #c9b58d;
   border-radius: 3px 5px 4px 6px;
   box-shadow: 0 30px 80px rgba(20, 18, 8, 0.45),
+    0 4px 14px rgba(40, 30, 16, 0.2),
     inset 0 0 70px rgba(162, 136, 92, 0.14);
+}
+
+/* A light stitched hem inside the cloth edge. */
+.journal::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px dashed rgba(120, 96, 58, 0.2);
+  border-radius: 2px;
+  pointer-events: none;
 }
 
 /* One toolbar row: title (flexible) · pen · hint · actions · close.
@@ -2045,6 +2053,12 @@ textarea {
   white-space: nowrap;
 }
 
+/* The portrait paper keeps the bell compact; its title/aria-label carries
+   the date, and the expanded reminder row shows it in full. */
+.journal .journal-reminder-text {
+  display: none;
+}
+
 .journal-reminder-row {
   flex: none;
   display: flex;
@@ -2064,9 +2078,18 @@ textarea {
 .journal-reminder-head {
   flex: 1 1 100%;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: rgba(89, 70, 43, 0.82);
+}
+
+.journal-reminder-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .journal-reminder-quick {
@@ -2138,7 +2161,7 @@ textarea {
   font-size: 11.5px;
 }
 
-/* The content column: only this scrolls; the notes fill it entirely. */
+/* The content column: only this scrolls; the checklist fills it. */
 .journal-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -2149,39 +2172,117 @@ textarea {
   scrollbar-color: rgba(112, 90, 54, 0.3) transparent;
 }
 
-.journal-notes {
+/* ---------- Checklist paper ---------- */
+
+.journal-checklist {
   flex: 1 0 auto;
-  width: 100%;
-  min-height: 300px;
-  padding: 6px 2px 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 2px 12px 0;
+}
+
+.checklist-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 2px 0;
+}
+
+.checklist-row[data-level="1"] {
+  padding-left: 22px;
+}
+
+.checklist-row[data-level="2"] {
+  padding-left: 44px;
+}
+
+.checklist-box {
+  flex: none;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin-top: 6px;
+  padding: 0;
+  border: 1.6px solid rgba(90, 76, 54, 0.6);
+  border-radius: 3px;
+  background: rgba(255, 250, 238, 0.55);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.checklist-box:hover:not(:disabled) {
+  border-color: rgba(178, 58, 43, 0.8);
+}
+
+.checklist-box:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.checklist-row.is-done .checklist-box {
+  border-color: rgba(178, 58, 43, 0.7);
+  background: rgba(178, 58, 43, 0.06);
+}
+
+.checklist-row.is-done .checklist-box::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1.5px;
+  width: 5px;
+  height: 8.5px;
+  border: solid var(--seal);
+  border-width: 0 2px 2px 0;
+  border-radius: 1px;
+  transform: rotate(38deg);
+}
+
+.checklist-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 2px 3px;
   border: none;
   background: transparent;
   outline: none;
-  resize: none;
-  /* Sizing follows the content natively; flex-grow fills the paper when
-     there is room, and the page (not the field) scrolls when there isn't. */
-  field-sizing: content;
+  font: inherit;
   font-size: 15px;
   line-height: 1.75;
   color: #40331f;
 }
 
-.journal-notes::placeholder {
+.checklist-input::placeholder {
   color: rgba(114, 94, 62, 0.45);
 }
 
-.journal-notes-view {
-  flex: 1 0 auto;
-  width: 100%;
-  min-height: 300px;
-  padding: 6px 2px 6px 0;
-  user-select: text;
-  outline: none;
+.checklist-row:focus-within .checklist-input {
+  box-shadow: inset 0 -1px 0 rgba(120, 98, 62, 0.35);
 }
 
-.journal-notes-view:focus-visible {
-  outline: 2px dashed rgba(120, 96, 58, 0.55);
-  outline-offset: 4px;
+.checklist-row.is-done .checklist-input {
+  color: #8f7c5e;
+  text-decoration: line-through;
+  text-decoration-color: rgba(157, 84, 39, 0.5);
+  text-decoration-thickness: 1.4px;
+}
+
+.checklist-add {
+  align-self: flex-start;
+  margin: 7px 0 0 25px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: rgba(104, 84, 52, 0.62);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.checklist-add:hover {
+  color: #5a4528;
+  background: rgba(120, 96, 58, 0.08);
 }
 
 /* ---------- Resizable paper ---------- */
@@ -2222,180 +2323,6 @@ textarea {
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
-}
-
-/* ---------- Markdown rendered on paper ---------- */
-
-.md-view {
-  color: #40331f;
-  font-size: 15px;
-  line-height: 1.75;
-}
-
-.md-view > :first-child {
-  margin-top: 0;
-}
-
-.md-view > :last-child {
-  margin-bottom: 0;
-}
-
-.md-para {
-  margin: 0 0 10px;
-}
-
-.md-heading {
-  margin: 16px 0 7px;
-  font-family: var(--hand);
-  font-weight: 700;
-  color: #352817;
-}
-
-.md-h1 {
-  font-size: 21px;
-  letter-spacing: 0.03em;
-  padding-bottom: 4px;
-  border-bottom: 1px dashed rgba(120, 98, 62, 0.4);
-}
-
-.md-h2 {
-  font-size: 18px;
-}
-
-.md-h3 {
-  font-size: 16px;
-}
-
-.md-quote {
-  margin: 10px 0;
-  padding: 2px 4px 2px 12px;
-  border-left: 2px solid rgba(120, 98, 62, 0.5);
-  color: #6f5d41;
-  font-family: var(--hand);
-}
-
-.md-code {
-  margin: 10px 0;
-  padding: 9px 12px;
-  border: 1px dashed rgba(120, 98, 62, 0.3);
-  border-radius: 3px;
-  background: rgba(120, 98, 62, 0.07);
-  font-family: Consolas, "Courier New", monospace;
-  font-size: 12.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  color: #4a3a22;
-}
-
-.md-view code {
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(120, 98, 62, 0.1);
-  font-family: Consolas, "Courier New", monospace;
-  font-size: 0.86em;
-  color: #6a4b26;
-}
-
-.md-rule {
-  margin: 14px 0;
-  border: none;
-  border-top: 1px dashed rgba(120, 98, 62, 0.45);
-}
-
-.md-list {
-  margin: 8px 0 10px;
-  padding-left: 24px;
-}
-
-.md-list li {
-  margin: 4px 0;
-}
-
-.md-list li::marker {
-  color: #8f7c5e;
-}
-
-.md-list.is-task-list {
-  list-style: none;
-  padding-left: 2px;
-}
-
-.md-list.is-task-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-}
-
-.md-bullet {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  margin-top: 10px;
-  border-radius: 50%;
-  background: rgba(120, 98, 62, 0.55);
-}
-
-.md-check {
-  flex: none;
-  position: relative;
-  width: 15px;
-  height: 15px;
-  margin-top: 4px;
-  padding: 0;
-  border: 1.6px solid rgba(90, 76, 54, 0.6);
-  border-radius: 3px;
-  background: rgba(255, 250, 238, 0.55);
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.md-check:hover {
-  border-color: rgba(178, 58, 43, 0.8);
-}
-
-.md-task.is-checked .md-check {
-  border-color: rgba(178, 58, 43, 0.7);
-  background: rgba(178, 58, 43, 0.06);
-}
-
-.md-task.is-checked .md-check::after {
-  content: "";
-  position: absolute;
-  left: 4px;
-  top: 1.5px;
-  width: 5px;
-  height: 8.5px;
-  border: solid var(--seal);
-  border-width: 0 2px 2px 0;
-  border-radius: 1px;
-  transform: rotate(38deg);
-}
-
-.md-task.is-checked .md-item-text {
-  color: #8f7c5e;
-  text-decoration: line-through;
-  text-decoration-color: rgba(157, 84, 39, 0.5);
-  text-decoration-thickness: 1.4px;
-}
-
-.md-view a {
-  color: #4f6a38;
-  border-bottom: 1px dashed rgba(79, 106, 56, 0.55);
-  text-decoration: none;
-  cursor: pointer;
-  word-break: break-all;
-}
-
-.md-view a:hover {
-  color: #3f5730;
-  border-bottom-style: solid;
-}
-
-.md-empty {
-  margin: 6px 0;
-  font-size: 13px;
-  color: #a08c6c;
 }
 
 .journal-seal {

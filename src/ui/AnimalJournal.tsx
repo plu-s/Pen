@@ -7,8 +7,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
+import { ANIMAL_TITLE_MAX } from '@shared/ranch'
 import {
-  ANIMAL_NOTES_MAX,
   findAnimal,
   isAnimalDone,
   useFieldStore,
@@ -21,27 +21,14 @@ import {
   toDateTimeLocalValue,
   tomorrowSameTime,
 } from '../lib/reminder'
-import { toggleTaskAt } from '../lib/markdown'
 import { clamp } from '../lib/random'
 import { playCue } from '../audio/sound'
 import { getSettings, setJournalSize } from '../state/settings'
-import { MarkdownView } from './MarkdownView'
 import { BellIcon } from './BellIcon'
+import { ChecklistPaper } from './ChecklistPaper'
 
-type NotesMode = 'edit' | 'view'
-type NotesFocus = 'textarea' | 'view'
-
-const JOURNAL_MIN_WIDTH = 480
-const JOURNAL_MIN_HEIGHT = 340
-
-/**
- * `field-sizing: content` (the no-JS way to make the notes grow with their
- * content) is Chromium-only; elsewhere we fall back to measuring scrollHeight.
- */
-const FIELD_SIZING_SUPPORTED =
-  typeof CSS !== 'undefined' &&
-  typeof CSS.supports === 'function' &&
-  CSS.supports('field-sizing: content')
+const JOURNAL_MIN_WIDTH = 360
+const JOURNAL_MIN_HEIGHT = 420
 
 interface JournalSize {
   w: number
@@ -71,13 +58,6 @@ export function AnimalJournal() {
   const found = journalAnimalId ? findAnimal(pens, journalAnimalId) : null
   const done = found ? isAnimalDone(found.animal) : false
   const titleRef = useRef<HTMLInputElement>(null)
-  const notesRef = useRef<HTMLTextAreaElement>(null)
-  const notesViewRef = useRef<HTMLDivElement>(null)
-  const [notesMode, setNotesMode] = useState<NotesMode>('edit')
-  const [lastNotesAnimalId, setLastNotesAnimalId] = useState<string | null>(
-    null,
-  )
-  const pendingFocusRef = useRef<NotesFocus | null>(null)
   const [journalSize, setJournalSize] = useState<JournalSize | null>(
     () => loadJournalSize(),
   )
@@ -119,95 +99,15 @@ export function AnimalJournal() {
     soundedAnimalRef.current = id
   }, [found?.animal.id])
 
-  // Every opening starts in the editor; only Tab switches to the rendered
-  // page. Render-phase reset so no stale mode flashes for a frame. (Setting
-  // state during render is the React-endorsed "derived state" adjustment —
-  // it is guarded, so it cannot loop.)
-  if (!found && lastNotesAnimalId !== null) {
-    setLastNotesAnimalId(null)
-  }
-  if (found && found.animal.id !== lastNotesAnimalId) {
-    setLastNotesAnimalId(found.animal.id)
-    setNotesMode('edit')
-  }
-
-  // Opening focus: editing starts on the title, reading on the page.
+  // Opening focus: the title, just like before.
   useEffect(() => {
     if (!found) return
-    if (notesMode === 'view') {
-      notesViewRef.current?.focus()
-      return
-    }
     const input = titleRef.current
     input?.focus()
     if (!found.animal.title) input?.setSelectionRange(0, 0)
     else if (['新牛', '新马'].includes(found.animal.title)) input?.select()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found?.animal.id])
-
-  // Focus requested by a mode switch lands once the element has mounted.
-  useEffect(() => {
-    const target = pendingFocusRef.current
-    if (!target) return
-    pendingFocusRef.current = null
-    if (target === 'textarea') notesRef.current?.focus()
-    else notesViewRef.current?.focus()
-  }, [notesMode])
-
-  // Fallback for browsers without `field-sizing: content`: size the notes
-  // area to its content (and re-measure when the paper width changes). The
-  // floor matches the CSS `min-height` on .journal-notes.
-  useEffect(() => {
-    if (FIELD_SIZING_SUPPORTED) return
-    const el = notesRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.max(300, el.scrollHeight)}px`
-  }, [
-    FIELD_SIZING_SUPPORTED,
-    found?.animal.id,
-    found?.animal.notes,
-    journalSize,
-    notesMode,
-  ])
-
-  const switchNotesMode = (next: NotesMode, focus: NotesFocus) => {
-    if (next === notesMode) {
-      ;(focus === 'textarea' ? notesRef : notesViewRef).current?.focus()
-      return
-    }
-    pendingFocusRef.current = focus
-    setNotesMode(next)
-    playCue('paper-flip')
-  }
-
-  // Tab flips between the markdown source and the rendered page. It only
-  // applies while focus sits on one of the journal's text surfaces —
-  // checkboxes and links keep their natural tab order.
-  const handleJournalKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.key !== 'Tab' || event.shiftKey) return
-    if (event.nativeEvent.isComposing) return
-    const target = event.target as HTMLElement
-    if (
-      target !== titleRef.current &&
-      target !== notesRef.current &&
-      target !== notesViewRef.current
-    ) {
-      return
-    }
-    event.preventDefault()
-    if (notesMode === 'edit') switchNotesMode('view', 'view')
-    else switchNotesMode('edit', 'textarea')
-  }
-
-  const handleToggleTask = (taskIndex: number) => {
-    if (!found) return
-    const next = toggleTaskAt(found.animal.notes, taskIndex)
-    if (next !== found.animal.notes) {
-      updateAnimal(found.pen.id, found.animal.id, { notes: next })
-      playCue('tick')
-    }
-  }
 
   const reminderAt = found?.animal.reminderAt ?? null
   // Reminders belong to a named entry; a draft can vanish when the journal
@@ -378,7 +278,6 @@ export function AnimalJournal() {
             animate={{ opacity: 1, y: 0, scale: 1, rotate: -0.35 }}
             exit={{ opacity: 0, y: 18, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-            onKeyDown={handleJournalKeyDown}
           >
             <div className="journal-bar">
               <input
@@ -392,7 +291,7 @@ export function AnimalJournal() {
                 ].join('\n')}
                 value={found.animal.title}
                 placeholder="这头牛马叫什么？"
-                maxLength={200}
+                maxLength={ANIMAL_TITLE_MAX}
                 spellCheck={false}
                 onChange={(event) =>
                   updateAnimal(found.pen.id, found.animal.id, {
@@ -410,7 +309,11 @@ export function AnimalJournal() {
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                     event.preventDefault()
-                    switchNotesMode('edit', 'textarea')
+                    document
+                      .querySelector<HTMLInputElement>(
+                        '.journal-checklist .checklist-input',
+                      )
+                      ?.focus()
                   }
                 }}
               />
@@ -475,34 +378,36 @@ export function AnimalJournal() {
                   }
                 }}
               >
-                <span className="journal-reminder-head">
+                <div className="journal-reminder-head">
                   <BellIcon />
-                  {reminderAt !== null
-                    ? `已设：${formatReminderAt(reminderAt)}`
-                    : '到点后，牛马会淡入并出现在屏幕上走动'}
-                </span>
-                <div className="journal-reminder-quick">
-                  <button
-                    type="button"
-                    className="reminder-preset"
-                    onClick={() => setReminderPreset(inHours(6))}
-                  >
-                    +6 小时
-                  </button>
-                  <button
-                    type="button"
-                    className="reminder-preset"
-                    onClick={() => setReminderPreset(tomorrowSameTime())}
-                  >
-                    明天此时
-                  </button>
-                  <button
-                    type="button"
-                    className="reminder-preset"
-                    onClick={() => setReminderPreset(inHours(7 * 24))}
-                  >
-                    一周后
-                  </button>
+                  {reminderAt !== null && (
+                    <span className="journal-reminder-status">
+                      已设：{formatReminderAt(reminderAt)}
+                    </span>
+                  )}
+                  <div className="journal-reminder-quick">
+                    <button
+                      type="button"
+                      className="reminder-preset"
+                      onClick={() => setReminderPreset(inHours(6))}
+                    >
+                      +6 小时
+                    </button>
+                    <button
+                      type="button"
+                      className="reminder-preset"
+                      onClick={() => setReminderPreset(tomorrowSameTime())}
+                    >
+                      明天此时
+                    </button>
+                    <button
+                      type="button"
+                      className="reminder-preset"
+                      onClick={() => setReminderPreset(inHours(7 * 24))}
+                    >
+                      一周后
+                    </button>
+                  </div>
                 </div>
                 <input
                   ref={reminderInputRef}
@@ -559,35 +464,13 @@ export function AnimalJournal() {
             )}
 
             <div className="journal-body">
-              {notesMode === 'edit' ? (
-                <textarea
-                  ref={notesRef}
-                  id="animal-notes"
-                  className="journal-notes"
-                  aria-label="草料备注"
-                  value={found.animal.notes}
-                  placeholder="支持Markdown格式，Tab键切换显示……"
-                  maxLength={ANIMAL_NOTES_MAX}
-                  onChange={(event) =>
-                    updateAnimal(found.pen.id, found.animal.id, {
-                      notes: event.target.value,
-                    })
-                  }
-                />
-              ) : (
-                <div
-                  ref={notesViewRef}
-                  className="journal-notes-view"
-                  tabIndex={-1}
-                  role="region"
-                  aria-label="誊清的草料"
-                >
-                  <MarkdownView
-                    source={found.animal.notes}
-                    onToggleTask={handleToggleTask}
-                  />
-                </div>
-              )}
+              <ChecklistPaper
+                items={found.animal.items}
+                onChange={(items) =>
+                  updateAnimal(found.pen.id, found.animal.id, { items })
+                }
+                onToggle={() => playCue('tick')}
+              />
             </div>
 
             <div

@@ -23,11 +23,10 @@ function buildArchive(animalId: string): AnimalArchive | null {
     penId: pen.id,
     penName: pen.name,
     title: animal.title,
-    notes: animal.notes,
+    items: animal.items,
     kind: animal.kind,
     seed: animal.seed,
     reminderAt: animal.reminderAt,
-    scale: animal.scale,
     temper: animal.temper,
     createdAt: animal.createdAt,
     updatedAt: animal.updatedAt,
@@ -70,8 +69,8 @@ export function ArchiveBridge() {
         if (patch.title !== undefined) {
           state.updateAnimal(found.pen.id, animalId, { title: patch.title })
         }
-        if (patch.notes !== undefined) {
-          state.updateAnimal(found.pen.id, animalId, { notes: patch.notes })
+        if (patch.items !== undefined) {
+          state.updateAnimal(found.pen.id, animalId, { items: patch.items })
         }
         if (patch.reminderAt !== undefined) {
           state.setAnimalReminder(

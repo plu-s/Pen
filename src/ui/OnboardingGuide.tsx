@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
+import { animalProgress } from '@shared/ranch'
 import { isAnimalDone, useFieldStore } from '../state/store'
 import type { Animal, Pen } from '../state/types'
 import {
@@ -55,7 +56,7 @@ const STEPS: GuideStep[] = [
     key: 'viewJournal',
     label: '看档案',
     instruction: '双击牛马，打开它的档案',
-    detail: '在档案里改名字、写备注，或把它赶走。',
+    detail: '在档案里改名字、记草料清单，或把它赶走。',
   },
   {
     key: 'setReminder',
@@ -72,8 +73,8 @@ const STEPS: GuideStep[] = [
   {
     key: 'progress',
     label: '吃饱',
-    instruction: '滚轮停在牛马身上，推到最大',
-    detail: '长到最大就是吃饱，这件事就完成了。',
+    instruction: '打开档案，把草料清单逐条勾上',
+    detail: '所有事项都勾上，牛马就吃饱了，这件事也完成了。',
   },
   {
     key: 'grazing',
@@ -124,7 +125,9 @@ function pickGuideAnimal(
   const pool = allAnimals(scoped.length > 0 ? scoped : pens).filter(
     (animal) => !isAnimalDone(animal),
   )
-  pool.sort((a, b) => b.scale - a.scale)
+  pool.sort(
+    (a, b) => animalProgress(b).ratio - animalProgress(a).ratio,
+  )
   return pool[0] ?? null
 }
 

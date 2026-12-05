@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { isAnimalDone, useFieldStore } from '../state/store'
+import { animalScale } from '@shared/ranch'
 import type { Animal, AnimalKind, Pen } from '../state/types'
 import { desktopApi } from '../state/boot'
 import { clamp, mulberry32 } from '../lib/random'
@@ -195,7 +196,7 @@ export const AnimalView = memo(function AnimalView({
   const wrapRef = useRef<HTMLDivElement>(null)
   const flipRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef(inner)
-  const scaleRef = useRef(animal.scale)
+  const scaleRef = useRef(animalScale(animal))
   const pauseRef = useRef(false)
   const done = isAnimalDone(animal)
   const doneRef = useRef(done)
@@ -234,7 +235,7 @@ export const AnimalView = memo(function AnimalView({
   const meterRef = useRef<HTMLDivElement>(null)
 
   innerRef.current = inner
-  scaleRef.current = animal.scale
+  scaleRef.current = animalScale(animal)
   pauseRef.current = inJournal
   doneRef.current = done
   if (done) {
@@ -858,7 +859,7 @@ export const AnimalView = memo(function AnimalView({
     >
       <div
         className="animal-scale"
-        style={{ transform: `scale(${animal.scale})` }}
+        style={{ transform: `scale(${animalScale(animal)})` }}
       >
         <div className="animal-flip" ref={flipRef}>
           <div

@@ -12,6 +12,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import {
   IPC_CHANNELS,
   OVERLAY_MAX_BEASTS,
+  readChecklistItems,
   type AnimalArchive,
   type AnimalArchivePatch,
   type ArchiveStatePayload,
@@ -264,9 +265,10 @@ function sanitizeArchivePatch(value: unknown): AnimalArchivePatch | null {
     patch.title = source.title.slice(0, 200)
     any = true
   }
-  if ('notes' in source) {
-    if (typeof source.notes !== 'string') return null
-    patch.notes = source.notes.slice(0, 5000)
+  if ('items' in source) {
+    const items = readChecklistItems(source.items)
+    if (!items) return null
+    patch.items = items
     any = true
   }
   if ('reminderAt' in source) {
@@ -286,7 +288,8 @@ function sanitizeArchivePatch(value: unknown): AnimalArchivePatch | null {
   return any ? patch : null
 }
 
-function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {  if (!value || typeof value !== 'object') return null
+function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
+  if (!value || typeof value !== 'object') return null
   const item = value as Record<string, unknown>
   if (typeof item.animalId !== 'string' || item.animalId.length === 0) {
     return null
@@ -296,21 +299,20 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {  if 
   }
   if (!item.archive || typeof item.archive !== 'object') return null
   const raw = item.archive as Record<string, unknown>
+  const items = readChecklistItems(raw.items)
   if (
+    !items ||
     raw.animalId !== item.animalId ||
     typeof raw.animalId !== 'string' ||
     typeof raw.penId !== 'string' ||
     typeof raw.penName !== 'string' ||
     typeof raw.title !== 'string' ||
-    typeof raw.notes !== 'string' ||
     (raw.kind !== 'cow' && raw.kind !== 'horse') ||
     typeof raw.seed !== 'number' ||
     !Number.isFinite(raw.seed) ||
     (raw.reminderAt !== null &&
       (typeof raw.reminderAt !== 'number' ||
         !Number.isFinite(raw.reminderAt))) ||
-    typeof raw.scale !== 'number' ||
-    !Number.isFinite(raw.scale) ||
     typeof raw.temper !== 'number' ||
     !Number.isFinite(raw.temper) ||
     typeof raw.createdAt !== 'number' ||
@@ -327,12 +329,11 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {  if 
     penId: raw.penId,
     penName: raw.penName.slice(0, 200),
     title: raw.title.slice(0, 200),
-    notes: raw.notes.slice(0, 5000),
+    items,
     kind: raw.kind,
     seed: raw.seed,
     reminderAt:
       raw.reminderAt === null ? null : Math.round(raw.reminderAt),
-    scale: raw.scale,
     temper: Math.max(0, Math.min(1, raw.temper)),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,

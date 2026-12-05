@@ -1,4 +1,11 @@
-import type { AnimalKind, RanchDocument } from './ranch'
+import {
+  ANIMAL_ITEM_TEXT_MAX,
+  ANIMAL_ITEMS_MAX,
+  CHECKLIST_MAX_LEVEL,
+  type AnimalKind,
+  type ChecklistItem,
+  type RanchDocument,
+} from './ranch'
 
 /** IPC channel names shared by main, preload and the two renderers. */
 export const IPC_CHANNELS = {
@@ -45,6 +52,49 @@ export interface BootstrapPayload {
 
 export interface SaveResult {
   savedAt: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Strict IPC validation for a checklist snapshot. The archive renderer is a
+ * separate window, so its edits cross a trust boundary before reaching the
+ * pasture store. Returns null for any malformed row.
+ */
+export function readChecklistItems(
+  value: unknown,
+): ChecklistItem[] | null {
+  if (!Array.isArray(value) || value.length > ANIMAL_ITEMS_MAX) return null
+  const items: ChecklistItem[] = []
+  const seen = new Set<string>()
+  for (const entry of value) {
+    if (!isRecord(entry)) return null
+    const { id, text, done, level } = entry
+    if (typeof id !== 'string' || id.length === 0 || id.length > 200) {
+      return null
+    }
+    if (typeof text !== 'string') return null
+    if (typeof done !== 'boolean') return null
+    if (
+      typeof level !== 'number' ||
+      !Number.isInteger(level) ||
+      level < 0 ||
+      level > CHECKLIST_MAX_LEVEL
+    ) {
+      return null
+    }
+    if (seen.has(id)) return null
+    seen.add(id)
+    items.push({
+      id,
+      text: text.slice(0, ANIMAL_ITEM_TEXT_MAX),
+      done,
+      level,
+    })
+  }
+  return items
 }
 
 /**
@@ -99,11 +149,10 @@ export interface AnimalArchive {
   penId: string
   penName: string
   title: string
-  notes: string
+  items: ChecklistItem[]
   kind: AnimalKind
   seed: number
   reminderAt: number | null
-  scale: number
   temper: number
   createdAt: number
   updatedAt: number
@@ -115,7 +164,7 @@ export interface AnimalArchive {
 /** A partial archive edit coming from the on-screen archive. */
 export interface AnimalArchivePatch {
   title?: string
-  notes?: string
+  items?: ChecklistItem[]
   reminderAt?: number | null
 }
 

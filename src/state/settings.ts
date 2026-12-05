@@ -41,11 +41,6 @@ export function setJournalSize(size: JournalSize | null): void {
   update({ journalSize: size ? { ...size } : null })
 }
 
-export function dismissWheelHint(): void {
-  if (settings.wheelHintDismissed) return
-  update({ wheelHintDismissed: true })
-}
-
 export function setOnboardingDone(done: boolean): void {
   if (settings.onboardingDone === done) return
   update({ onboardingDone: done })
