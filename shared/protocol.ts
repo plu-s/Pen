@@ -4,6 +4,7 @@ import {
   CHECKLIST_MAX_LEVEL,
   type AnimalKind,
   type ChecklistItem,
+  type JournalSize,
   type RanchDocument,
 } from './ranch'
 
@@ -165,6 +166,8 @@ export interface AnimalArchive {
   createdAt: number
   updatedAt: number
   done: boolean
+  /** This animal's own paper size, or null for the default minimum. */
+  journalSize: JournalSize | null
   /** A newly created animal whose title has not been committed yet. */
   draft: boolean
 }
@@ -174,6 +177,7 @@ export interface AnimalArchivePatch {
   title?: string
   items?: ChecklistItem[]
   reminderAt?: number | null
+  journalSize?: JournalSize | null
 }
 
 /**

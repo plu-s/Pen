@@ -88,6 +88,11 @@ export function ArchiveBridge() {
             patch.reminderAt,
           )
         }
+        if (patch.journalSize !== undefined) {
+          state.updateAnimal(found.pen.id, animalId, {
+            journalSize: patch.journalSize,
+          })
+        }
         // Acknowledging even an edit that changed nothing keeps the overlay's
         // sequence guard from mistaking the next real echo for a stale one.
         send(animalId)

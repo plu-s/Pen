@@ -30,6 +30,7 @@ function animalWith(items: ChecklistItem[]): Animal {
     items,
     temper: 0.2,
     reminderAt: null,
+    journalSize: null,
     seed: 7,
     createdAt: 1,
     updatedAt: 2,
@@ -127,6 +128,26 @@ describe('ranch document', () => {
     expect(result.error).toBeUndefined()
     expect(result.document.pens).toEqual(document.pens)
     expect(result.document.settings).toEqual(document.settings)
+  })
+
+  it('keeps each animal’s archive size independently', () => {
+    const document = documentWithPen()
+    document.pens[0].animals[0].journalSize = {
+      width: 555,
+      height: 666,
+    }
+    const raw = JSON.parse(JSON.stringify(document))
+    const second = JSON.parse(JSON.stringify(raw.pens[0].animals[0]))
+    second.id = 'animal-2'
+    second.journalSize = { width: -10, height: 20 }
+    raw.pens[0].animals.push(second)
+
+    const result = normalizeDocument(raw)
+    expect(result.document.pens[0].animals[0].journalSize).toEqual({
+      width: 555,
+      height: 666,
+    })
+    expect(result.document.pens[0].animals[1].journalSize).toBeNull()
   })
 
   it('normalises item ids, text, levels and hierarchy', () => {

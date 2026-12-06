@@ -124,11 +124,12 @@ function pickGrazeSpeaker(
   return candidates[candidates.length - 1]
 }
 
-/** One pinned paper and the screen position of its centre. */
+/** One pinned paper, the screen position of its centre, and its stack rank. */
 interface PinnedPaperState {
   animalId: string
   x: number
   y: number
+  z: number
 }
 
 interface StageViewport {
@@ -161,9 +162,11 @@ interface PinnedPaperProps {
   animalId: string
   x: number
   y: number
+  z: number
   viewport: StageViewport
   initialArchive: AnimalArchive | null
   onMoved: (animalId: string, x: number, y: number) => void
+  onRaise: (animalId: string) => void
   onClose: () => void
   onTogglePin: () => void
   onSnapshot: (archive: AnimalArchive | null) => void
@@ -171,16 +174,18 @@ interface PinnedPaperProps {
 
 /**
  * A pinned paper is its own little window: it carries its own position and
- * can be dragged anywhere on the stage by the grip in its toolbar. Nothing
- * here orders it against other pinned papers.
+ * can be dragged anywhere on the stage by its existing header area. Pressing
+ * any part of it raises it above the other pinned papers.
  */
 function PinnedPaper({
   animalId,
   x,
   y,
+  z,
   viewport,
   initialArchive,
   onMoved,
+  onRaise,
   onClose,
   onTogglePin,
   onSnapshot,
@@ -212,8 +217,25 @@ function PinnedPaper({
     }
   }, [animalId, viewport, x, y, onMoved])
 
-  const beginDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    const target = event.target
+    if (!(target instanceof Element)) return
+    // Controls keep their editing/click behaviour. The paper's existing top
+    // margin and the toolbar's own background are its window header: no
+    // extra band is added, so a pinned paper lays out exactly like the modal.
+    if (
+      target.closest(
+        'button, input, textarea, select, option, a, [contenteditable="true"]',
+      )
+    ) {
+      return
+    }
+    const bar = target.closest('.journal-bar')
+    if (!bar && target !== event.currentTarget) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    if (event.clientY - bounds.top > 64) return
+    event.preventDefault()
     event.stopPropagation()
     event.currentTarget.setPointerCapture?.(event.pointerId)
     dragRef.current = {
@@ -228,7 +250,7 @@ function PinnedPaper({
     slotRef.current?.classList.add('is-moving')
   }
 
-  const moveDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     const slot = slotRef.current
@@ -249,7 +271,7 @@ function PinnedPaper({
     slot.style.top = `${next.y}px`
   }
 
-  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
@@ -266,7 +288,8 @@ function PinnedPaper({
     <div
       ref={slotRef}
       className="journal-pinned-slot"
-      style={{ left, top }}
+      style={{ left, top, zIndex: z }}
+      onPointerDownCapture={() => onRaise(animalId)}
     >
       <OverlayJournal
         animalId={animalId}
@@ -275,7 +298,7 @@ function PinnedPaper({
         onClose={onClose}
         onTogglePin={onTogglePin}
         onSnapshot={onSnapshot}
-        gripProps={{
+        dragProps={{
           onPointerDown: beginDrag,
           onPointerMove: moveDrag,
           onPointerUp: endDrag,
@@ -372,14 +395,23 @@ export function OverlayApp() {
         const existing = new Map(
           previous.map((paper) => [paper.animalId, paper]),
         )
-        return animalIds.map(
-          (animalId) =>
-            existing.get(animalId) ?? {
-              animalId,
-              x: viewportRef.current.w / 2,
-              y: viewportRef.current.h / 2,
-            },
+        // New papers stack above anything already on the stage. The rank is
+        // derived from the current list, so this update stays pure.
+        let topZ = previous.reduce(
+          (highest, paper) => Math.max(highest, paper.z),
+          0,
         )
+        return animalIds.map((animalId) => {
+          const known = existing.get(animalId)
+          if (known) return known
+          topZ += 1
+          return {
+            animalId,
+            x: viewportRef.current.w / 2,
+            y: viewportRef.current.h / 2,
+            z: topZ,
+          }
+        })
       })
     })
   }, [])
@@ -606,11 +638,17 @@ export function OverlayApp() {
       x: viewportRef.current.w / 2,
       y: viewportRef.current.h / 2,
     }
-    setPinnedPapers((previous) =>
-      previous.some((paper) => paper.animalId === animalId)
-        ? previous
-        : [...previous, { animalId, ...spot }],
-    )
+    setPinnedPapers((previous) => {
+      if (previous.some((paper) => paper.animalId === animalId)) {
+        return previous
+      }
+      const z =
+        previous.reduce(
+          (highest, paper) => Math.max(highest, paper.z),
+          0,
+        ) + 1
+      return [...previous, { animalId, ...spot, z }]
+    })
     window.penOverlay?.pinArchive(animalId)
     setArchiveAnimalId(null)
     setModalRestored(false)
@@ -647,6 +685,24 @@ export function OverlayApp() {
         paper.animalId === animalId ? { ...paper, x, y } : paper,
       ),
     )
+  }
+
+  /** Bring the paper under the pointer in front of every other pinned paper. */
+  function raisePinnedArchive(animalId: string) {
+    setPinnedPapers((previous) => {
+      if (previous.length < 2) return previous
+      let topZ = -Infinity
+      let targetZ = -Infinity
+      for (const paper of previous) {
+        if (paper.z > topZ) topZ = paper.z
+        if (paper.animalId === animalId) targetZ = paper.z
+      }
+      if (targetZ === -Infinity || targetZ === topZ) return previous
+      const z = topZ + 1
+      return previous.map((paper) =>
+        paper.animalId === animalId ? { ...paper, z } : paper,
+      )
+    })
   }
 
   // The pasture can convert an open paper to a pinned one (the user pinned
@@ -1381,11 +1437,13 @@ export function OverlayApp() {
                 animalId={paper.animalId}
                 x={paper.x}
                 y={paper.y}
+                z={paper.z}
                 viewport={viewport}
                 initialArchive={
                   archiveSnapshotsRef.current.get(paper.animalId) ?? null
                 }
                 onMoved={movePinnedArchive}
+                onRaise={raisePinnedArchive}
                 onClose={() => closePinnedArchive(paper.animalId)}
                 onTogglePin={() => unpinArchiveToModal(paper.animalId)}
                 onSnapshot={(next) =>

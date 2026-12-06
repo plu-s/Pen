@@ -24,6 +24,8 @@ export interface Animal {
   temper: number
   /** Epoch milliseconds of the animal's reminder, or null when none is set. */
   reminderAt: number | null
+  /** This animal's own archive paper size, or null for the default. */
+  journalSize: JournalSize | null
   seed: number
   createdAt: number
   updatedAt: number
@@ -47,7 +49,6 @@ export interface JournalSize {
 
 export interface RanchSettings {
   soundEnabled: boolean
-  journalSize: JournalSize | null
   /** The first-run guide has been completed or skipped. */
   onboardingDone: boolean
 }
@@ -73,6 +74,10 @@ export const ANIMAL_ITEM_TEXT_MAX = 500
 export const ANIMAL_ITEMS_MAX = 500
 /** Three levels including the top one: 0, 1 and 2. */
 export const CHECKLIST_MAX_LEVEL = 2
+/** A new archive opens at 360×420. Resizing may shrink it down to these
+    minima; the height floor keeps two checklist rows visible. */
+export const JOURNAL_MIN_WIDTH = 360
+export const JOURNAL_MIN_HEIGHT = 160
 
 export const RANCH_SCHEMA_VERSION = 2 as const
 
@@ -200,6 +205,7 @@ function normalizeAnimal(raw: unknown, index: number): Animal | null {
     items: normalizeChecklistItems(source.items),
     temper: clamp(numeric(source.temper, 0), 0, 1),
     reminderAt: normalizeReminderAt(source.reminderAt),
+    journalSize: normalizeJournalSize(source.journalSize),
     seed: numeric(source.seed, fallbackSeed(index + 1)),
     createdAt,
     updatedAt: numeric(source.updatedAt, createdAt),
@@ -236,7 +242,7 @@ function normalizePen(raw: unknown, index: number): Pen | null {
   }
 }
 
-function normalizeJournalSize(raw: unknown): JournalSize | null {
+export function normalizeJournalSize(raw: unknown): JournalSize | null {
   if (!raw || typeof raw !== 'object') return null
   const source = raw as Record<string, unknown>
   const width = numeric(source.width, NaN)
@@ -251,7 +257,6 @@ function normalizeSettings(raw: unknown): RanchSettings {
     raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   return {
     soundEnabled: source.soundEnabled !== false,
-    journalSize: normalizeJournalSize(source.journalSize),
     onboardingDone: source.onboardingDone === true,
   }
 }
@@ -263,7 +268,6 @@ export function emptyDocument(now = new Date()): RanchDocument {
     pens: [],
     settings: {
       soundEnabled: true,
-      journalSize: null,
       onboardingDone: false,
     },
   }

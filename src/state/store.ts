@@ -25,6 +25,7 @@ import {
   type Animal,
   type AnimalKind,
   type ChecklistItem,
+  type JournalSize,
   type Pen,
 } from '@shared/ranch'
 import { newChecklistItem } from '../lib/checklist'
@@ -82,7 +83,11 @@ export interface FieldStore {
   updateAnimal: (
     penId: string,
     animalId: string,
-    patch: { title?: string; items?: ChecklistItem[] },
+    patch: {
+      title?: string
+      items?: ChecklistItem[]
+      journalSize?: JournalSize | null
+    },
   ) => void
   setAnimalReminder: (
     penId: string,
@@ -363,6 +368,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           items: [newChecklistItem()],
           temper: 0,
           reminderAt: null,
+          journalSize: null,
           seed: randomSeed(),
           createdAt: now,
           updatedAt: now,
@@ -421,6 +427,15 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
             patch.items !== undefined
               ? normalizeChecklistItems(patch.items)
               : animal.items,
+          journalSize:
+            patch.journalSize !== undefined
+              ? patch.journalSize
+                ? {
+                    width: patch.journalSize.width,
+                    height: patch.journalSize.height,
+                  }
+                : null
+              : animal.journalSize,
           updatedAt: now,
         }
         const named =

@@ -22,7 +22,7 @@ import {
   type OverlayRemoval,
   type ReminderView,
 } from '@shared/protocol'
-import type { RanchDocument } from '@shared/ranch'
+import { normalizeJournalSize, type RanchDocument } from '@shared/ranch'
 import { RanchRepository } from './ranchRepository'
 
 app.setName('Pen')
@@ -289,6 +289,16 @@ function sanitizeArchivePatch(value: unknown): AnimalArchivePatch | null {
     patch.reminderAt = at === null ? null : Math.round(at)
     any = true
   }
+  if ('journalSize' in source) {
+    if (source.journalSize === null) {
+      patch.journalSize = null
+    } else {
+      const size = normalizeJournalSize(source.journalSize)
+      if (!size) return null
+      patch.journalSize = size
+    }
+    any = true
+  }
   return any ? patch : null
 }
 
@@ -335,6 +345,10 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
   ) {
     return null
   }
+  const journalSize =
+    raw.journalSize === undefined
+      ? null
+      : normalizeJournalSize(raw.journalSize)
   const archive: AnimalArchive = {
     animalId: raw.animalId,
     penId: raw.penId,
@@ -349,6 +363,7 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     done: raw.done,
+    journalSize,
     draft: raw.draft,
   }
   return { animalId: item.animalId, ackedSeq: item.ackedSeq, archive }

@@ -14,7 +14,7 @@ import {
   type ReminderView,
   type SaveResult,
 } from '@shared/protocol'
-import type { RanchDocument } from '@shared/ranch'
+import { normalizeJournalSize, type RanchDocument } from '@shared/ranch'
 
 const bootstrap = ipcRenderer.sendSync(
   IPC_CHANNELS.bootstrap,
@@ -86,6 +86,15 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
       return null
     }
     patch.reminderAt = source.reminderAt
+  }
+  if ('journalSize' in source) {
+    if (source.journalSize === null) {
+      patch.journalSize = null
+    } else {
+      const size = normalizeJournalSize(source.journalSize)
+      if (!size) return null
+      patch.journalSize = size
+    }
   }
   return { animalId, seq: value.seq, patch }
 }

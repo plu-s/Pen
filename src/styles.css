@@ -1890,8 +1890,8 @@ textarea {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(480px, 94vw);
-  height: min(560px, calc(100vh - 64px));
+  width: min(360px, 94vw);
+  height: min(420px, calc(100vh - 64px));
   max-height: calc(100vh - 64px);
   overflow: hidden;
   padding: 22px 26px 16px;

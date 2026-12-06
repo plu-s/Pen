@@ -7,7 +7,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ANIMAL_TITLE_MAX } from '@shared/ranch'
+import {
+  ANIMAL_TITLE_MAX,
+  JOURNAL_MIN_HEIGHT,
+  JOURNAL_MIN_WIDTH,
+} from '@shared/ranch'
 import {
   findAnimal,
   isAnimalDone,
@@ -17,7 +21,6 @@ import { formatWhen } from '../lib/time'
 import { clamp } from '../lib/random'
 import { buildAnimalArchive } from '../lib/archive'
 import { playCue } from '../audio/sound'
-import { getSettings, setJournalSize } from '../state/settings'
 import { desktopApi } from '../state/boot'
 import { useJournalReminder } from './useJournalReminder'
 import { PinIcon } from './PinIcon'
@@ -26,21 +29,9 @@ import {
   type ChecklistPaperHandle,
 } from './ChecklistPaper'
 
-const JOURNAL_MIN_WIDTH = 360
-const JOURNAL_MIN_HEIGHT = 420
-
 interface JournalSize {
   w: number
   h: number
-}
-
-function loadJournalSize(): JournalSize | null {
-  const size = getSettings().journalSize
-  return size ? { w: size.width, h: size.height } : null
-}
-
-function saveJournalSize(size: JournalSize | null): void {
-  setJournalSize(size ? { width: size.w, height: size.h } : null)
 }
 
 export function AnimalJournal() {
@@ -58,16 +49,29 @@ export function AnimalJournal() {
   const done = found ? isAnimalDone(found.animal) : false
   const titleRef = useRef<HTMLInputElement>(null)
   const checklistRef = useRef<ChecklistPaperHandle>(null)
-  const [journalSize, setJournalSize] = useState<JournalSize | null>(
-    () => loadJournalSize(),
-  )
+  /**
+   * The live size while the resize handle is being dragged. The committed
+   * size lives on the animal itself, so each animal keeps its own paper.
+   */
+  const [dragSize, setDragSize] = useState<{
+    animalId: string
+    size: JournalSize
+  } | null>(null)
   // Tracked separately so a window resize re-clamps the *displayed* paper
-  // without destroying the remembered size (it stays in journalSize).
+  // without destroying the remembered size (it stays on the animal).
   const [viewport, setViewport] = useState(() => ({
     w: window.innerWidth,
     h: window.innerHeight,
   }))
   const soundedAnimalRef = useRef<string | null>(null)
+
+  const storedSize = found?.animal.journalSize
+  const journalSize: JournalSize | null =
+    dragSize && found && dragSize.animalId === found.animal.id
+      ? dragSize.size
+      : storedSize
+        ? { w: storedSize.width, h: storedSize.height }
+        : null
 
   useEffect(() => {
     const onResize = () =>
@@ -100,6 +104,11 @@ export function AnimalJournal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found?.animal.id])
 
+  // A live drag belongs to one animal; switching papers drops it.
+  useEffect(() => {
+    setDragSize(null)
+  }, [found?.animal.id])
+
   const reminderAt = found?.animal.reminderAt ?? null
   // Reminders belong to a named, non-draft entry — an unnamed animal could
   // vanish when the journal closes, and a reminder on it would mislead.
@@ -121,19 +130,37 @@ export function AnimalJournal() {
     onCue: playCue,
   })
 
-  const applyJournalSize = (size: JournalSize): JournalSize => {
-    const next = {
-      w: clamp(size.w, JOURNAL_MIN_WIDTH, window.innerWidth - 64),
-      h: clamp(size.h, JOURNAL_MIN_HEIGHT, window.innerHeight - 64),
-    }
-    setJournalSize(next)
-    return next
+  const clampJournalSize = (size: JournalSize): JournalSize => ({
+    w: clamp(
+      size.w,
+      JOURNAL_MIN_WIDTH,
+      Math.max(JOURNAL_MIN_WIDTH, window.innerWidth - 64),
+    ),
+    h: clamp(
+      size.h,
+      JOURNAL_MIN_HEIGHT,
+      Math.max(JOURNAL_MIN_HEIGHT, window.innerHeight - 64),
+    ),
+  })
+
+  const commitJournalSize = (
+    animalId: string,
+    size: JournalSize | null,
+  ) => {
+    const current = findAnimal(useFieldStore.getState().pens, animalId)
+    if (!current) return
+    updateAnimal(current.pen.id, animalId, {
+      journalSize: size
+        ? { width: size.w, height: size.h }
+        : null,
+    })
   }
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || !found) return
     event.preventDefault()
     event.stopPropagation()
+    const animalId = found.animal.id
     const handle = event.currentTarget
     const journal = handle.closest('.journal') as HTMLElement | null
     if (!journal) return
@@ -145,16 +172,20 @@ export function AnimalJournal() {
     const startHeight = journal.offsetHeight
     let latest: JournalSize | null = null
     const onMove = (moveEvent: PointerEvent) => {
-      latest = applyJournalSize({
+      latest = clampJournalSize({
         w: startWidth + moveEvent.clientX - startX,
         h: startHeight + moveEvent.clientY - startY,
       })
+      setDragSize({ animalId, size: latest })
     }
     const onUp = () => {
       handle.removeEventListener('pointermove', onMove)
       handle.removeEventListener('pointerup', onUp)
       handle.removeEventListener('pointercancel', onUp)
-      if (latest) saveJournalSize(latest)
+      if (latest) commitJournalSize(animalId, latest)
+      setDragSize((current) =>
+        current?.animalId === animalId ? null : current,
+      )
     }
     handle.setPointerCapture(event.pointerId)
     handle.addEventListener('pointermove', onMove)
@@ -164,8 +195,9 @@ export function AnimalJournal() {
 
   const resetJournalSize = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.stopPropagation()
-    setJournalSize(null)
-    saveJournalSize(null)
+    if (!found) return
+    setDragSize(null)
+    commitJournalSize(found.animal.id, null)
   }
 
   const handleResizeKeyDown = (
@@ -181,10 +213,13 @@ export function AnimalJournal() {
     else return
     event.preventDefault()
     event.stopPropagation()
+    if (!found) return
     const journal = event.currentTarget.closest('.journal') as HTMLElement | null
     if (!journal) return
-    saveJournalSize(
-      applyJournalSize({
+    setDragSize(null)
+    commitJournalSize(
+      found.animal.id,
+      clampJournalSize({
         w: journal.offsetWidth + dw,
         h: journal.offsetHeight + dh,
       }),
@@ -195,8 +230,14 @@ export function AnimalJournal() {
   // `viewport` is tracked so window resizes re-clamp while the journal is open.
   const sizeStyle = journalSize
     ? {
-        width: Math.min(journalSize.w, viewport.w - 64),
-        height: Math.min(journalSize.h, viewport.h - 64),
+        width: Math.min(
+          Math.max(journalSize.w, JOURNAL_MIN_WIDTH),
+          Math.max(JOURNAL_MIN_WIDTH, viewport.w - 64),
+        ),
+        height: Math.min(
+          Math.max(journalSize.h, JOURNAL_MIN_HEIGHT),
+          Math.max(JOURNAL_MIN_HEIGHT, viewport.h - 64),
+        ),
       }
     : undefined
 

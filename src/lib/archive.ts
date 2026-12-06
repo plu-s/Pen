@@ -24,6 +24,7 @@ export function buildAnimalArchive(
     createdAt: animal.createdAt,
     updatedAt: animal.updatedAt,
     done: isAnimalDone(animal),
+    journalSize: animal.journalSize,
     draft,
   }
 }

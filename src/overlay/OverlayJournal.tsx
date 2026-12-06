@@ -6,7 +6,11 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { ANIMAL_TITLE_MAX } from '@shared/ranch'
+import {
+  ANIMAL_TITLE_MAX,
+  JOURNAL_MIN_HEIGHT,
+  JOURNAL_MIN_WIDTH,
+} from '@shared/ranch'
 import type { AnimalArchive, AnimalArchivePatch } from '@shared/protocol'
 import { clamp } from '../lib/random'
 import { formatWhen } from '../lib/time'
@@ -17,12 +21,13 @@ import {
   type ChecklistPaperHandle,
 } from '../ui/ChecklistPaper'
 
-interface JournalGripProps {
-  onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void
-  onPointerMove: (event: ReactPointerEvent<HTMLButtonElement>) => void
-  onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => void
-  onPointerCancel: (event: ReactPointerEvent<HTMLButtonElement>) => void
-  onLostPointerCapture: (event: ReactPointerEvent<HTMLButtonElement>) => void
+/** Pointer handlers for the draggable header of a pinned paper. */
+interface JournalDragProps {
+  onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
+  onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void
+  onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void
+  onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void
+  onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => void
 }
 
 interface OverlayJournalProps {
@@ -38,8 +43,8 @@ interface OverlayJournalProps {
   onClose: () => void
   /** Modal ⇄ pinned. Omitted only if pinning is unavailable. */
   onTogglePin?: () => void
-  /** Pinned only: drag handlers for the move grip in the toolbar. */
-  gripProps?: JournalGripProps
+  /** Pinned only: drag the paper by its existing header margin/toolbar. */
+  dragProps?: JournalDragProps
   /** Report the locally rendered archive so pin/unpin can hand it over. */
   onSnapshot?: (archive: AnimalArchive | null) => void
 }
@@ -49,44 +54,8 @@ interface JournalSize {
   h: number
 }
 
-const JOURNAL_MIN_WIDTH = 340
-const JOURNAL_MIN_HEIGHT = 380
 /** The modal paper leaves 28px of stage padding on each side. */
 const JOURNAL_STAGE_MARGIN = 56
-const JOURNAL_SIZE_KEY = 'pen.overlay-journal-size'
-
-function readStoredSize(): JournalSize | null {
-  try {
-    const raw = window.localStorage.getItem(JOURNAL_SIZE_KEY)
-    if (!raw) return null
-    const value = JSON.parse(raw) as { w?: unknown; h?: unknown }
-    if (
-      typeof value.w !== 'number' ||
-      !Number.isFinite(value.w) ||
-      typeof value.h !== 'number' ||
-      !Number.isFinite(value.h) ||
-      value.w <= 0 ||
-      value.h <= 0
-    ) {
-      return null
-    }
-    return { w: value.w, h: value.h }
-  } catch {
-    return null
-  }
-}
-
-function writeStoredSize(size: JournalSize | null): void {
-  try {
-    if (size) {
-      window.localStorage.setItem(JOURNAL_SIZE_KEY, JSON.stringify(size))
-    } else {
-      window.localStorage.removeItem(JOURNAL_SIZE_KEY)
-    }
-  } catch {
-    // A locked-down storage area only costs us the remembered size.
-  }
-}
 
 /**
  * The animal's paper, opened directly on the screen stage instead of inside
@@ -102,18 +71,24 @@ export function OverlayJournal({
   modalPosition = null,
   onClose,
   onTogglePin,
-  gripProps,
+  dragProps,
   onSnapshot,
 }: OverlayJournalProps) {
   const [archive, setArchive] = useState<AnimalArchive | null>(initialArchive)
   const [missing, setMissing] = useState(false)
-  const [journalSize, setJournalSize] = useState<JournalSize | null>(
-    () => readStoredSize(),
-  )
+  /** Live size while the handle is dragged; the committed size is data. */
+  const [dragSize, setDragSize] = useState<JournalSize | null>(null)
   const [viewport, setViewport] = useState(() => ({
     w: window.innerWidth,
     h: window.innerHeight,
   }))
+
+  const storedSize = archive?.journalSize
+  const journalSize: JournalSize | null =
+    dragSize ??
+    (storedSize
+      ? { w: storedSize.width, h: storedSize.height }
+      : null)
 
   const checklistRef = useRef<ChecklistPaperHandle>(null)
   const titleRef = useRef<HTMLInputElement>(null)
@@ -236,24 +211,28 @@ export function OverlayJournal({
     })
   }
 
-  const applyJournalSize = (size: JournalSize): JournalSize => {
-    const next = {
-      w: clamp(
-        size.w,
-        JOURNAL_MIN_WIDTH,
-        Math.max(JOURNAL_MIN_WIDTH, window.innerWidth - JOURNAL_STAGE_MARGIN),
-      ),
-      h: clamp(
-        size.h,
+  const clampJournalSize = (size: JournalSize): JournalSize => ({
+    w: clamp(
+      size.w,
+      JOURNAL_MIN_WIDTH,
+      Math.max(JOURNAL_MIN_WIDTH, window.innerWidth - JOURNAL_STAGE_MARGIN),
+    ),
+    h: clamp(
+      size.h,
+      JOURNAL_MIN_HEIGHT,
+      Math.max(
         JOURNAL_MIN_HEIGHT,
-        Math.max(
-          JOURNAL_MIN_HEIGHT,
-          window.innerHeight - JOURNAL_STAGE_MARGIN,
-        ),
+        window.innerHeight - JOURNAL_STAGE_MARGIN,
       ),
-    }
-    setJournalSize(next)
-    return next
+    ),
+  })
+
+  const commitJournalSize = (size: JournalSize | null) => {
+    applyPatch({
+      journalSize: size
+        ? { width: size.w, height: size.h }
+        : null,
+    })
   }
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -272,16 +251,18 @@ export function OverlayJournal({
     const startHeight = journal.offsetHeight
     let latest: JournalSize | null = null
     const onMove = (moveEvent: PointerEvent) => {
-      latest = applyJournalSize({
+      latest = clampJournalSize({
         w: startWidth + moveEvent.clientX - startX,
         h: startHeight + moveEvent.clientY - startY,
       })
+      setDragSize(latest)
     }
     const onUp = () => {
       handle.removeEventListener('pointermove', onMove)
       handle.removeEventListener('pointerup', onUp)
       handle.removeEventListener('pointercancel', onUp)
-      if (latest) writeStoredSize(latest)
+      if (latest) commitJournalSize(latest)
+      setDragSize(null)
     }
     handle.setPointerCapture(event.pointerId)
     handle.addEventListener('pointermove', onMove)
@@ -291,8 +272,8 @@ export function OverlayJournal({
 
   const resetJournalSize = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.stopPropagation()
-    setJournalSize(null)
-    writeStoredSize(null)
+    setDragSize(null)
+    commitJournalSize(null)
   }
 
   const handleResizeKeyDown = (
@@ -312,8 +293,9 @@ export function OverlayJournal({
       '.journal',
     ) as HTMLElement | null
     if (!journal) return
-    writeStoredSize(
-      applyJournalSize({
+    setDragSize(null)
+    commitJournalSize(
+      clampJournalSize({
         w: journal.offsetWidth + dw,
         h: journal.offsetHeight + dh,
       }),
@@ -323,14 +305,14 @@ export function OverlayJournal({
   const sizeStyle = journalSize
     ? {
         width: Math.min(
-          journalSize.w,
+          Math.max(journalSize.w, JOURNAL_MIN_WIDTH),
           Math.max(
             JOURNAL_MIN_WIDTH,
             viewport.w - JOURNAL_STAGE_MARGIN,
           ),
         ),
         height: Math.min(
-          journalSize.h,
+          Math.max(journalSize.h, JOURNAL_MIN_HEIGHT),
           Math.max(
             JOURNAL_MIN_HEIGHT,
             viewport.h - JOURNAL_STAGE_MARGIN,
@@ -393,19 +375,6 @@ export function OverlayJournal({
       {archive ? (
         <>
           <div className="journal-bar">
-            {pinned && gripProps && (
-              <button
-                type="button"
-                className="journal-grip"
-                title="拖动档案"
-                aria-label="拖动档案"
-                {...gripProps}
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <path d="M6.5 6.5h.01M10 6.5h.01M13.5 6.5h.01M6.5 10h.01M10 10h.01M13.5 10h.01M6.5 13.5h.01M10 13.5h.01M13.5 13.5h.01" />
-                </svg>
-              </button>
-            )}
             <input
               ref={titleRef}
               className="journal-title"
@@ -508,6 +477,7 @@ export function OverlayJournal({
         }
         aria-keyshortcuts="Control+Enter Meta+Enter"
         style={archive ? sizeStyle : undefined}
+        {...(dragProps ?? {})}
       >
         {paper}
       </div>
