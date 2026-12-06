@@ -106,6 +106,8 @@ describe('checklist progress', () => {
     expect(isAnimalDone(half)).toBe(false)
     expect(isAnimalDone(done)).toBe(true)
     expect(animalScale(done)).toBe(ANIMAL_SCALE_MAX)
+    // A full animal is only 120% of a brand-new animal's body size.
+    expect(animalScale(done)).toBeCloseTo(ANIMAL_SCALE_MIN * 1.2)
   })
 
   it('counts parent and child rows independently', () => {

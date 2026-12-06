@@ -67,8 +67,9 @@ export const DEFAULT_PEN_RADIUS = 168
 export const MAX_PEN_RADIUS = 460
 /** Smallest body size: an animal with an empty or entirely unchecked list. */
 export const ANIMAL_SCALE_MIN = 0.65
-/** Full size: every non-empty checklist row is checked. */
-export const ANIMAL_SCALE_MAX = 1.5
+/** Full size: every non-empty checklist row is checked. A full animal is
+    only 1.2× the body size of a brand-new one. */
+export const ANIMAL_SCALE_MAX = ANIMAL_SCALE_MIN * 1.2
 export const ANIMAL_TITLE_MAX = 200
 export const ANIMAL_ITEM_TEXT_MAX = 500
 export const ANIMAL_ITEMS_MAX = 500
