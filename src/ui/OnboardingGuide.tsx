@@ -8,8 +8,9 @@ import {
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { animalProgress } from '@shared/ranch'
-import { isAnimalDone, useFieldStore } from '../state/store'
+import { useFieldStore } from '../state/store'
 import type { Animal, Pen } from '../state/types'
+import { desktopApi } from '../state/boot'
 import {
   getSettings,
   setOnboardingDone,
@@ -20,11 +21,8 @@ type StepKey =
   | 'createPen'
   | 'addAnimal'
   | 'enterPen'
-  | 'viewJournal'
-  | 'setReminder'
-  | 'temper'
-  | 'progress'
   | 'grazing'
+  | 'pin'
 
 interface GuideStep {
   key: StepKey
@@ -53,35 +51,18 @@ const STEPS: GuideStep[] = [
     detail: '围栏或圈牌也可以；进去后左侧会挂出牛马纸签。',
   },
   {
-    key: 'viewJournal',
-    label: '看档案',
-    instruction: '双击牛马，打开它的档案',
-    detail: '在档案里改名字、记草料清单，或把它赶走。',
-  },
-  {
-    key: 'setReminder',
-    label: '设提醒',
-    instruction: '在档案里点小铃铛，设个提醒',
-    detail: '选个时间按「设好」；到点后它会淡入并出现在屏幕上走动，双击可在屏幕上直接打开档案。',
-  },
-  {
-    key: 'temper',
-    label: '调脾气',
-    instruction: '按住牛马不放，调一调暴躁值',
-    detail: '按得越久越暴躁；松手后保存。',
-  },
-  {
-    key: 'progress',
-    label: '吃饱',
-    instruction: '打开档案，把草料清单逐条勾上',
-    detail: '所有事项都勾上，牛马就吃饱了，这件事也完成了。',
-  },
-  {
     key: 'grazing',
     label: '放养',
     instruction: '按住牛马，把它拖出窗口',
     detail:
       '拖到应用窗口外的桌面上就放养了；想收回时，把屏幕上的它再拖出屏幕边缘。',
+  },
+  {
+    key: 'pin',
+    label: '钉在屏幕',
+    instruction: '打开档案，点图钉钉在屏幕上',
+    detail:
+      '双击牛马打开档案，点工具栏的图钉；纸就会浮在桌面上，可以继续编辑。',
   },
 ]
 
@@ -104,17 +85,15 @@ function inferCompleted(
     createPen: committed.length > 0,
     addAnimal: animals.length > 0,
     enterPen: focusedPenId !== null,
-    viewJournal: false,
-    setReminder: animals.some((animal) => animal.reminderAt !== null),
-    temper: animals.some((animal) => animal.temper > 0.001),
-    progress: animals.some(isAnimalDone),
-    // A released herd is transient and never persisted, so the mark effect
+    // Releasing is transient and never persisted, so the mark effect
     // observes it live; a fresh mount always starts with nothing out.
     grazing: false,
+    // Pinning is also a runtime gesture; the main process reports it.
+    pin: false,
   }
 }
 
-/** A large, not-yet-finished animal makes both hold and wheel steps short. */
+/** Prefer the most progressed animal as the demonstration subject. */
 function pickGuideAnimal(
   pens: Pen[],
   focusedPenId: string | null,
@@ -122,9 +101,7 @@ function pickGuideAnimal(
   const scoped = focusedPenId
     ? pens.filter((pen) => pen.id === focusedPenId)
     : []
-  const pool = allAnimals(scoped.length > 0 ? scoped : pens).filter(
-    (animal) => !isAnimalDone(animal),
-  )
+  const pool = allAnimals(scoped.length > 0 ? scoped : pens)
   pool.sort(
     (a, b) => animalProgress(b).ratio - animalProgress(a).ratio,
   )
@@ -155,7 +132,6 @@ export function OnboardingGuide() {
   const [completion, setCompletion] = useState(false)
   const finishedRef = useRef(false)
   const ringRef = useRef<HTMLDivElement>(null)
-  const previousTemperRef = useRef<Map<string, number>>(new Map())
 
   const mark = useCallback((key: StepKey) => {
     if (completedRef.current[key]) return
@@ -172,23 +148,7 @@ export function OnboardingGuide() {
     if (committed.length > 0) mark('createPen')
     if (animals.length > 0 && journalAnimalId === null) mark('addAnimal')
     if (focusedPenId) mark('enterPen')
-    if (animals.some((animal) => animal.reminderAt !== null)) {
-      mark('setReminder')
-    }
-    if (animals.some(isAnimalDone)) mark('progress')
     if (grazingAnimalIds.length > 0) mark('grazing')
-
-    let temperChanged = false
-    const next = new Map<string, number>()
-    for (const animal of animals) {
-      next.set(animal.id, animal.temper)
-      const before = previousTemperRef.current.get(animal.id)
-      if (before !== undefined && Math.abs(before - animal.temper) > 0.001) {
-        temperChanged = true
-      }
-    }
-    previousTemperRef.current = next
-    if (temperChanged) mark('temper')
   }, [pens, focusedPenId, journalAnimalId, draftPenId, grazingAnimalIds, mark])
 
   const currentStep =
@@ -205,21 +165,14 @@ export function OnboardingGuide() {
     [pens, draftPenId],
   )
   const needsAnimal =
-    currentStep?.key === 'viewJournal' ||
-    currentStep?.key === 'setReminder' ||
-    currentStep?.key === 'temper' ||
-    currentStep?.key === 'progress' ||
-    currentStep?.key === 'grazing'
+    currentStep?.key === 'grazing' || currentStep?.key === 'pin'
   const animalMissing = needsAnimal && !guideAnimal
 
+  // Pinning can start from the pasture journal or from an archive already
+  // floating on the screen; the main process reports both through one event.
   useEffect(() => {
-    if (!active) return
-    const onDoubleClick = (event: MouseEvent) => {
-      const target = event.target as Element | null
-      if (target?.closest('.animal-hit')) mark('viewJournal')
-    }
-    window.addEventListener('dblclick', onDoubleClick, true)
-    return () => window.removeEventListener('dblclick', onDoubleClick, true)
+    if (!active || !desktopApi) return
+    return desktopApi.onArchivePinned(() => mark('pin'))
   }, [active, mark])
 
   useEffect(() => {
@@ -228,12 +181,6 @@ export function OnboardingGuide() {
     setCompletion(true)
     setOnboardingDone(true)
   }, [active, currentStep])
-
-  useEffect(() => {
-    if (!completion) return
-    const timer = window.setTimeout(() => setCompletion(false), 4200)
-    return () => window.clearTimeout(timer)
-  }, [completion])
 
   const targetSelector = useMemo(() => {
     if (!active || !currentStep || completion) return null
@@ -248,10 +195,10 @@ export function OnboardingGuide() {
         ? `[data-pen-id="${CSS.escape(pens[0].id)}"] .pen-hit`
         : '.pen-hit'
     }
-    if (currentStep.key === 'setReminder') {
-      // The reminder lives in the journal; point at the animal to open it.
+    if (currentStep.key === 'pin') {
+      // Open the journal first, then the ring moves to its pin button.
       return journalAnimalId
-        ? '.journal-reminder'
+        ? '.journal-pin'
         : guideAnimal
           ? `[data-animal-id="${CSS.escape(guideAnimal.id)}"] .animal-hit`
           : '.pen-add-animal'
@@ -273,8 +220,6 @@ export function OnboardingGuide() {
     pens,
     guideAnimal,
     journalAnimalId,
-    committedPens,
-    focusedPenId,
   ])
 
   useEffect(() => {
@@ -285,11 +230,11 @@ export function OnboardingGuide() {
       return
     }
     // The sign editor (z 80) and the journal layer (z 100) float above the
-    // guide ring (z 64); lift the ring only for these targets so the named
-    // input and the reminder bell stay highlighted.
+    // guide ring (z 64); lift the ring for the named input and the journal
+    // pin button so they stay highlighted.
     ring.style.zIndex = targetSelector.includes('.sign-editor')
       ? '82'
-      : targetSelector.includes('.journal-reminder')
+      : targetSelector === '.journal-pin'
         ? '102'
         : ''
     let frame = 0
@@ -335,23 +280,29 @@ export function OnboardingGuide() {
 
   const namingPen =
     currentStep?.key === 'createPen' && editingPenId !== null
+  const pinning =
+    currentStep?.key === 'pin' && journalAnimalId !== null
   const noHerdToRelease =
     currentStep?.key === 'grazing' &&
     !committedPens.some((pen) => pen.animals.length > 0)
   const instruction = namingPen
     ? '先给牛马圈起个名字'
-    : noHerdToRelease
-      ? '先点圈里的「+」添一头牛马'
-      : animalMissing
-        ? '先点「+」添一头还没吃饱的牛马'
-        : currentStep?.instruction ?? ''
+    : pinning
+      ? '点档案工具栏的图钉'
+      : noHerdToRelease
+        ? '先点圈里的「+」添一头牛马'
+        : animalMissing
+          ? '先点「+」添一头牛马'
+          : currentStep?.instruction ?? ''
   const detail = namingPen
     ? '回车落名；没有名字就不会建圈。'
-    : noHerdToRelease
-      ? '放养需要至少一头牛马；添好并起名后，再把它拖出窗口。'
-      : animalMissing
-        ? '记得在档案里起个名字，它才会留下。'
-        : currentStep?.detail ?? ''
+    : pinning
+      ? '钉住后它会浮在桌面上，可以继续编辑；再点一次图钉取消。'
+      : noHerdToRelease
+        ? '放养需要至少一头牛马；添好并起名后，再把它拖出窗口。'
+        : animalMissing
+          ? '记得在档案里起个名字，它才会留下。'
+          : currentStep?.detail ?? ''
 
   return (
     <>
@@ -384,8 +335,19 @@ export function OnboardingGuide() {
                   {STEPS.length} 步都学会了
                 </p>
                 <p className="guide-detail">
-                  去牧场里放牛马吧。引导不会再来打扰你。
+                  另外还有三个功能可以慢慢试，引导不会再来打扰你：
                 </p>
+                <ul className="guide-extra">
+                  <li>
+                    <strong>设提醒</strong>：点档案里的铃铛，选个时间。
+                  </li>
+                  <li>
+                    <strong>调脾气</strong>：按住牛马不放，按得越久越暴躁。
+                  </li>
+                  <li>
+                    <strong>吃饱</strong>：打开档案，把草料全部勾上。
+                  </li>
+                </ul>
               </>
             ) : (
               <>

@@ -2765,7 +2765,7 @@ textarea {
 
 .guide-track {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   margin: 9px 0 8px;
   padding: 0;
@@ -2832,6 +2832,24 @@ textarea {
   font-size: 11.5px;
   line-height: 1.5;
   color: #847155;
+}
+
+.guide-extra {
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #847155;
+}
+
+.guide-extra li + li {
+  margin-top: 2px;
+}
+
+.guide-extra strong {
+  color: #6b5435;
+  font-weight: 600;
 }
 
 .guide-card.is-complete .guide-instruction {

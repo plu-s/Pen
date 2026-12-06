@@ -439,6 +439,10 @@ function notifyArchiveOpened(animalId: string): void {
   sendToMain(IPC_CHANNELS.archiveOpened, { animalId })
 }
 
+function notifyArchivePinned(animalId: string): void {
+  sendToMain(IPC_CHANNELS.archivePinned, { animalId })
+}
+
 function notifyArchiveClosed(animalId: string): void {
   sendToMain(IPC_CHANNELS.archiveClosed, { animalId })
 }
@@ -748,6 +752,7 @@ function pinOverlayArchive(
   const index = pinnedArchiveIds.indexOf(animalId)
   if (index >= 0) pinnedArchiveIds.splice(index, 1)
   pinnedArchiveIds.push(animalId)
+  notifyArchivePinned(animalId)
   if (archiveOpenId === animalId) archiveOpenId = null
   if (overlayHideTimer) {
     clearTimeout(overlayHideTimer)

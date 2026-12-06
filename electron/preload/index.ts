@@ -6,6 +6,7 @@ import {
   type ArchiveCloseNotice,
   type ArchiveEditRequest,
   type ArchiveOpenRequest,
+  type ArchivePinNotice,
   type ArchiveStatePayload,
   type BootstrapPayload,
   type DragPreviewUpdate,
@@ -130,6 +131,16 @@ const api: PenDesktopApi = {
     ipcRenderer.on(IPC_CHANNELS.archiveOpened, handler)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.archiveOpened, handler)
+    }
+  },
+  onArchivePinned(listener: (notice: ArchivePinNotice) => void): () => void {
+    const handler = (_event: unknown, value: unknown) => {
+      const animalId = readAnimalId(value)
+      if (animalId) listener({ animalId })
+    }
+    ipcRenderer.on(IPC_CHANNELS.archivePinned, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.archivePinned, handler)
     }
   },
   onArchiveClosed(listener: (notice: ArchiveCloseNotice) => void): () => void {

@@ -39,6 +39,8 @@ export const IPC_CHANNELS = {
   overlayArchiveEdit: 'pen:overlay-archive-edit',
   /** Main process → main renderer: this on-screen paper is open (or needs its state resent). */
   archiveOpened: 'pen:archive-opened',
+  /** Main process → main renderer: this archive was pinned on the stage. */
+  archivePinned: 'pen:archive-pinned',
   /** Main process → main renderer: this on-screen paper closed. */
   archiveClosed: 'pen:archive-closed',
   /** Main process → main renderer: apply this archive edit. */
@@ -218,6 +220,11 @@ export interface ArchiveCloseNotice {
   animalId: string
 }
 
+/** Main process → pasture renderer: this animal's archive was pinned. */
+export interface ArchivePinNotice {
+  animalId: string
+}
+
 /**
  * Overlay → main process: an edit of the currently open archive. `seq`
  * numbers the overlay's edits so the echoed state can be ordered against
@@ -252,6 +259,8 @@ export interface PenDesktopApi {
   onOverlayRemoved(listener: (removal: OverlayRemoval) => void): () => void
   /** Listen for an on-screen paper that needs its data. */
   onArchiveOpened(listener: (request: ArchiveOpenRequest) => void): () => void
+  /** Listen for an archive being pinned onto the screen stage. */
+  onArchivePinned(listener: (notice: ArchivePinNotice) => void): () => void
   /** Listen for an on-screen paper closing. */
   onArchiveClosed(listener: (notice: ArchiveCloseNotice) => void): () => void
   /** Listen for edits made in the on-screen archive. */
