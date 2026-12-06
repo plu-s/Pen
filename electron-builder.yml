@@ -1,5 +1,7 @@
 appId: com.pen.ranch
 productName: Pen 牛马圈
+# Keep packaging on the same Electron as the pinned devDependency.
+electronVersion: 45.6.0
 directories:
   output: release
 files:

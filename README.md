@@ -95,9 +95,12 @@ npm run typecheck
 
 ```bash
 npm run build        # 构建 main / preload / renderer 到 out/
+npm run package      # 打包当前平台，使用本机 Electron，可离线
 npm run package:win  # Windows 便携版到 release/（使用本机 Electron，可离线）
 npm run package:mac  # macOS DMG + ZIP 到 release/（需在 macOS 上执行）
 ```
+
+Electron 固定在 `45.6.0`：`package.json` 使用精确版本，`electron-builder.yml` 也显式指定 `electronVersion`。因此 `npm install` 不会自动升级 Electron；`npm run package` 与 `npm run package:win` 都通过 `electronDist` 直接使用本机 `node_modules/electron/dist`，不会另行下载。macOS 打包会按固定版本下载对应架构的 Electron（首次需要网络，之后使用缓存）。
 
 发布形态：
 

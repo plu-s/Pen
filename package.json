@@ -1,7 +1,7 @@
 {
   "name": "pen",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Pen · 牛马圈 — 一片把待办关进牛马圈的拟物牧场",
   "author": "Pen",
   "type": "module",
@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "package": "npm run build && electron-builder",
+    "package": "npm run build && electron-builder --config.electronDist=node_modules/electron/dist",
     "package:win": "npm run build && electron-builder --win --config.electronDist=node_modules/electron/dist",
     "package:mac": "npm run build && electron-builder --mac",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
@@ -20,7 +20,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "electron": "^45.6.0",
+    "electron": "45.6.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "framer-motion": "^14.14.0",
