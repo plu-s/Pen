@@ -66,9 +66,11 @@ textarea {
   color: #2f2313;
 }
 
+/* Keyboard focus never draws a selection box: the pasture is pointer-led,
+   Tab/F are app shortcuts, and paper editing is driven by the caret. */
+:focus,
 :focus-visible {
-  outline: 2px dashed rgba(246, 240, 218, 0.85);
-  outline-offset: 3px;
+  outline: none;
 }
 
 .app {
@@ -150,12 +152,6 @@ textarea {
   cursor: pointer;
   pointer-events: auto;
   outline: none;
-}
-
-.rancher-hit:focus-visible {
-  outline: 2px dashed rgba(246, 240, 218, 0.85);
-  outline-offset: -6px;
-  border-radius: 30px;
 }
 
 .rancher-art {
@@ -878,10 +874,6 @@ textarea {
   filter: drop-shadow(0 3px 5px rgba(40, 28, 14, 0.28));
 }
 
-.pen-sign:focus-visible {
-  filter: drop-shadow(0 0 4px rgba(255, 246, 214, 0.9));
-}
-
 .sign-editor {
   position: fixed;
   z-index: 80;
@@ -1040,13 +1032,6 @@ textarea {
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
-}
-
-/* The animal itself is the affordance, so instead of an outer box the focus
-   ring hugs the body like the rancher's does. */
-.animal-hit:focus-visible {
-  outline: 2px dashed rgba(246, 240, 218, 0.9);
-  outline-offset: -8px;
 }
 
 .animal-layer.is-interactive .animal-art {
@@ -2365,11 +2350,6 @@ textarea {
 
 .journal-resize:hover {
   color: rgba(60, 45, 25, 0.85);
-}
-
-.journal-resize:focus-visible {
-  outline: 2px dashed rgba(120, 96, 58, 0.55);
-  outline-offset: -2px;
 }
 
 .journal-resize svg {

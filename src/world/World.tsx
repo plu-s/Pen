@@ -30,6 +30,7 @@ import {
   sampleSpline,
 } from './geometry'
 import { cameraMotion } from './cameraMotion'
+import { adjacentPen } from '../lib/penOrder'
 import { GroundDecor, useGroundTextures } from './Ground'
 import { PenView } from './Pen'
 import { Rancher, RancherMenu, type ViewBounds } from './Rancher'
@@ -750,6 +751,35 @@ export function World() {
           if (state.searchOpen) state.closeSearch()
           else state.openSearch()
         }
+        return
+      }
+      if (event.key === 'Tab') {
+        // While a pen is focused, Tab walks the pasture: forward with Tab,
+        // backward with Shift+Tab, wrapping at both ends. Text fields and
+        // open sheets keep their own Tab handling above.
+        if (event.altKey || event.isComposing || isTypingTarget(target)) {
+          return
+        }
+        const state = useFieldStore.getState()
+        if (
+          !state.focusedPenId ||
+          state.confirm ||
+          state.journalAnimalId ||
+          state.editingPenId ||
+          state.searchOpen ||
+          state.rancherMenu ||
+          state.penMenuId
+        ) {
+          return
+        }
+        const next = adjacentPen(
+          state.pens,
+          state.focusedPenId,
+          event.shiftKey ? -1 : 1,
+        )
+        if (!next) return
+        event.preventDefault()
+        state.focusPen(next.id)
         return
       }
       if (event.key !== 'f' && event.key !== 'F') return
