@@ -110,6 +110,12 @@ interface OverlayStage {
 
 const overlayStages = new Map<number, OverlayStage>()
 let currentReminders: ReminderView[] = []
+/**
+ * The pasture's mute switch. Screen stages obey it, but it is independent of
+ * whether the pasture window is minimised. Initialised from the persisted
+ * document so a stage can be silent from its very first frame.
+ */
+let soundEnabled = true
 /** The animal whose modal archive is currently open, and its stage display. */
 let archiveOpenId: string | null = null
 let archiveOpenDisplayId: number | null = null
@@ -587,6 +593,11 @@ function sendStageInfo(stage: OverlayStage): void {
   )
 }
 
+function sendStageSound(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(IPC_CHANNELS.overlaySoundState, soundEnabled)
+}
+
 function sendStageDragPreview(stage: OverlayStage): void {
   if (!stage.ready || stage.win.isDestroyed()) return
   stage.win.webContents.send(
@@ -856,6 +867,9 @@ function createStage(display: Display): void {
       sandbox: true,
       webSecurity: true,
       backgroundThrottling: false,
+      // The stage never receives a user gesture (it is click-through and
+      // usually unfocused), but the on-screen herd must still be audible.
+      autoplayPolicy: 'no-user-gesture-required',
     },
   })
   const stage: OverlayStage = {
@@ -913,6 +927,7 @@ function createStage(display: Display): void {
       notifyArchiveOpened(animalId)
     }
     sendStageInfo(stage)
+    sendStageSound(stage)
     sendStagePinned(stage)
     sendStageReminders(stage)
     sendStageDragPreview(stage)
@@ -1395,6 +1410,13 @@ function registerIpc(): void {
     applyReminderState(sanitizeReminderList(value))
   })
 
+  ipcMain.on(IPC_CHANNELS.soundState, (event, value: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return
+    if (typeof value !== 'boolean' || value === soundEnabled) return
+    soundEnabled = value
+    for (const stage of overlayStages.values()) sendStageSound(stage)
+  })
+
   ipcMain.on(IPC_CHANNELS.overlayRemoval, (event, value: unknown) => {
     if (!stageOfSender(event.sender)) return
     const removal = sanitizeRemoval(value)
@@ -1634,6 +1656,7 @@ async function start(): Promise<void> {
 
   repository = new RanchRepository(resolvedDirs.dataDir)
   bootstrap = await repository.initialize()
+  soundEnabled = bootstrap.document.settings.soundEnabled
 
   registerIpc()
 

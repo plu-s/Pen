@@ -18,6 +18,7 @@ import { pointSegmentDistance, targetsInterlock } from './roaming'
 import { OverlayJournal } from './OverlayJournal'
 import { DragPreview } from './DragPreview'
 import { CarriedBeast } from './CarriedBeast'
+import { playStageBubbleVoice } from './overlaySound'
 
 type ReminderPhase = 'fading' | 'roaming' | 'leaving'
 
@@ -664,6 +665,8 @@ export function OverlayApp() {
       next.set(key, speechTextOf(item))
       return next
     })
+    // The bubble is a bubble: give it the same soft voice as idle chatter.
+    playStageBubbleVoice(item.kind, item.temper)
   }
 
   /**
@@ -1565,6 +1568,9 @@ export function OverlayApp() {
         ]
         grazeLastSpokeRef.current.set(speaker.key, now)
         grazeLastSpawnRef.current = now
+        // The stage keeps its own voice: the pasture window may be minimised
+        // (and therefore silent) while the herd is still on screen.
+        playStageBubbleVoice(speaker.kind, speaker.temper)
         const shown = speaking.length + 1
         const gapScale = 1 - speaker.temper * 0.6
         grazeNextAtRef.current.set(

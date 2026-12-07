@@ -66,6 +66,10 @@ export const IPC_CHANNELS = {
   dragPreview: 'pen:drag-preview',
   /** Main process → overlay renderer: draw/move the carried beast. */
   overlayDragPreview: 'pen:overlay-drag-preview',
+  /** Main renderer → main process: the pasture's mute switch changed. */
+  soundState: 'pen:sound-state',
+  /** Main process → overlay renderer: obey this mute switch. */
+  overlaySoundState: 'pen:overlay-sound-state',
 } as const
 
 export interface BootstrapPayload {
@@ -351,6 +355,8 @@ export interface PenDesktopApi {
   pinArchive(animalId: string, archive?: AnimalArchive | null): void
   /** Stream the beast being carried out of the app window (or end it). */
   setDragPreview(update: DragPreviewUpdate): void
+  /** Keep the screen stages in sync with the pasture's mute switch. */
+  setSoundEnabled(enabled: boolean): void
 }
 
 /** The minimal bridge exposed to the transparent overlay renderer. */
@@ -397,6 +403,11 @@ export interface PenOverlayApi {
   onCarryResult(listener: (result: CarryDropResult) => void): () => void
   /** Which edges of this stage continue into another display. */
   onStageInfo(listener: (info: OverlayStageInfo) => void): () => void
+  /**
+   * The pasture's current mute switch. The stage's own voices obey it, but
+   * the switch is independent of whether the pasture window is minimised.
+   */
+  onSoundEnabled(listener: (enabled: boolean) => void): () => void
 }
 
 /**

@@ -63,7 +63,7 @@ export function SettingsSheet() {
             <div className="settings-row">
               <div className="settings-copy">
                 <strong>声音</strong>
-                <p>风声、翻纸、木牌与牛马叫声。开关会被记住。</p>
+                <p>牧场里的风声、翻纸与牛马叫声，以及屏幕牛马的冒泡声。开关会被记住；最小化只静音牧场窗口。</p>
               </div>
               <button
                 type="button"

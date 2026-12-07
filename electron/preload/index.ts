@@ -183,6 +183,9 @@ const api: PenDesktopApi = {
   setDragPreview(update: DragPreviewUpdate): void {
     ipcRenderer.send(IPC_CHANNELS.dragPreview, update)
   },
+  setSoundEnabled(enabled: boolean): void {
+    ipcRenderer.send(IPC_CHANNELS.soundState, enabled)
+  },
 }
 
 contextBridge.exposeInMainWorld('penDesktop', api)

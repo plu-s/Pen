@@ -96,6 +96,19 @@ ipcRenderer.on(IPC_CHANNELS.overlayStageInfo, (_event, value) => {
 })
 
 /**
+ * The pasture's mute switch. It defaults to muted until the first snapshot
+ * arrives: an overlay must never speak while the user has sound turned off.
+ */
+let latestSoundEnabled = false
+const soundEnabledListeners = new Set<(enabled: boolean) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.overlaySoundState, (_event, value) => {
+  if (typeof value !== 'boolean') return
+  latestSoundEnabled = value
+  for (const listener of soundEnabledListeners) listener(value)
+})
+
+/**
  * A beast carried by another stage. `null` ends the carry; it is buffered
  * and replayed so a stage that finishes loading mid-drag still draws it.
  */
@@ -210,6 +223,14 @@ const api: PenOverlayApi = {
     if (latestStageInfo) listener(latestStageInfo)
     return () => {
       stageInfoListeners.delete(listener)
+    }
+  },
+  onSoundEnabled(listener: (enabled: boolean) => void): () => void {
+    soundEnabledListeners.add(listener)
+    // Deliver the buffered switch even if the snapshot landed early.
+    listener(latestSoundEnabled)
+    return () => {
+      soundEnabledListeners.delete(listener)
     }
   },
 }

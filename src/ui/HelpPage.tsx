@@ -124,7 +124,7 @@ export function HelpPage() {
               <section id="help-notes" className="help-section">
                 <h3>声音与小贴士</h3>
                 <p className="help-note">
-                  声音开关在右上角设置里：风声、翻纸、木牌与牛马叫声都可一键静音，选择会被记住。
+                  声音开关在右上角设置里：牧场里的风声、翻纸、木牌与牛马叫声，以及屏幕牛马的冒泡声，都可一键静音，选择会被记住；牧场窗口最小化后会自动静音，但屏幕牛马仍按这个开关的状态偶尔出声。
                 </p>
                 <ul className="help-tips">
                   {HELP_TIPS.map((tip) => (
