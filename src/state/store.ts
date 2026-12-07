@@ -54,6 +54,8 @@ export interface FieldStore {
   confirm: ConfirmRequest | null
   searchOpen: boolean
   rancherMenu: boolean
+  settingsOpen: boolean
+  helpOpen: boolean
   notice: { id: number; message: string } | null
   /**
    * Animals released to graze the screen, by id. This is a purely on-screen
@@ -109,6 +111,10 @@ export interface FieldStore {
   closeSearch: () => void
   openRancherMenu: () => void
   closeRancherMenu: () => void
+  openSettings: () => void
+  closeSettings: () => void
+  openHelp: () => void
+  closeHelp: () => void
   showNotice: (message: string) => void
   dismissNotice: () => void
 }
@@ -201,6 +207,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
   confirm: null,
   searchOpen: false,
   rancherMenu: false,
+  settingsOpen: false,
+  helpOpen: false,
   notice: null,
   grazingAnimalIds: [],
   grazingSpawns: {},
@@ -767,6 +775,33 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
 
       closeRancherMenu: () => {
         set({ rancherMenu: false })
+      },
+
+      openSettings: () => {
+        playCue('paper-open')
+        // The entry lives above the pasture but below other sheets, so this
+        // normally clears nothing; close the transient menus just in case.
+        set({
+          settingsOpen: true,
+          helpOpen: false,
+          rancherMenu: false,
+          penMenuId: null,
+        })
+      },
+
+      closeSettings: () => {
+        playCue('paper-close')
+        set({ settingsOpen: false, helpOpen: false })
+      },
+
+      openHelp: () => {
+        playCue('paper-flip')
+        set({ settingsOpen: true, helpOpen: true })
+      },
+
+      closeHelp: () => {
+        playCue('paper-close')
+        set({ helpOpen: false })
       },
 
       showNotice: (message) => {

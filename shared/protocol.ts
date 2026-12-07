@@ -321,9 +321,14 @@ export interface ArchiveStatePayload {
   archive: AnimalArchive | null
 }
 
+/** Host platform, narrowed to what the renderer's window chrome needs. */
+export type DesktopPlatform = 'win32' | 'darwin' | 'other'
+
 /** The only bridge exposed to the main pasture renderer. */
 export interface PenDesktopApi {
   readonly bootstrap: BootstrapPayload
+  /** Used to clear the native caption buttons when anchoring top-right UI. */
+  readonly platform: DesktopPlatform
   save(document: RanchDocument): Promise<SaveResult>
   saveSync(document: RanchDocument): void
   /** Replace the screen-overlay reminder set. */

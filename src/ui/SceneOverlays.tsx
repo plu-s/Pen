@@ -7,6 +7,8 @@ import { SignEditor } from './SignEditor'
 import { AnimalSearch } from './AnimalSearch'
 import { FieldNotice } from './FieldNotice'
 import { OnboardingGuide } from './OnboardingGuide'
+import { SettingsSheet } from './SettingsSheet'
+import { HelpPage } from './HelpPage'
 
 export function SceneOverlays() {
   useEffect(() => {
@@ -16,6 +18,14 @@ export function SceneOverlays() {
       const state = useFieldStore.getState()
       if (state.confirm) {
         state.cancelConfirm()
+        return
+      }
+      if (state.helpOpen) {
+        state.closeHelp()
+        return
+      }
+      if (state.settingsOpen) {
+        state.closeSettings()
         return
       }
       if (state.searchOpen) {
@@ -56,6 +66,8 @@ export function SceneOverlays() {
       <PenMenu />
       <SignEditor />
       <ConfirmSheet />
+      <SettingsSheet />
+      <HelpPage />
       <AnimalSearch />
       <FieldNotice />
       <OnboardingGuide />

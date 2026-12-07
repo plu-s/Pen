@@ -1,5 +1,9 @@
 import { emptyDocument, type RanchDocument } from '@shared/ranch'
-import type { BootstrapPayload, PenDesktopApi } from '@shared/protocol'
+import type {
+  BootstrapPayload,
+  DesktopPlatform,
+  PenDesktopApi,
+} from '@shared/protocol'
 
 declare global {
   interface Window {
@@ -11,6 +15,16 @@ const api =
   typeof window !== 'undefined' && window.penDesktop ? window.penDesktop : null
 
 export const desktopApi: PenDesktopApi | null = api
+
+/** Browser-only development falls back to the user agent. */
+const detectedPlatform: DesktopPlatform =
+  typeof navigator !== 'undefined' &&
+  navigator.userAgent.includes('Macintosh')
+    ? 'darwin'
+    : 'other'
+
+export const desktopPlatform: DesktopPlatform =
+  api?.platform ?? detectedPlatform
 
 /** Synchronously injected by preload; no async hydration or loading state. */
 export const bootstrap: BootstrapPayload = api?.bootstrap ?? {

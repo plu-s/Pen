@@ -4,15 +4,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useFieldStore } from '../state/store'
-import {
-  isSoundEnabled,
-  subscribeSound,
-  toggleSound,
-} from '../audio/sound'
 import { cameraMotion } from './cameraMotion'
 import { clamp, mulberry32 } from '../lib/random'
 import {
@@ -857,11 +851,6 @@ export function RancherMenu({ onAddPen }: { onAddPen: () => void }) {
   const menuOpen = useFieldStore((state) => state.rancherMenu)
   const closeRancherMenu = useFieldStore((state) => state.closeRancherMenu)
   const openSearch = useFieldStore((state) => state.openSearch)
-  const soundOn = useSyncExternalStore(
-    subscribeSound,
-    isSoundEnabled,
-    isSoundEnabled,
-  )
   const [position, setPosition] = useState({ left: 0, top: 0 })
 
   useLayoutEffect(() => {
@@ -930,13 +919,6 @@ export function RancherMenu({ onAddPen }: { onAddPen: () => void }) {
             }}
           >
             新建牛马圈
-          </button>
-          <button
-            role="menuitemcheckbox"
-            aria-checked={soundOn}
-            onClick={() => toggleSound()}
-          >
-            声音：{soundOn ? '开' : '关'}
           </button>
         </motion.div>
       )}

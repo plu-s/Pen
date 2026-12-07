@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { World } from './world/World'
 import { ReminderController } from './ui/ReminderController'
 import { ArchiveBridge } from './ui/ArchiveBridge'
+import { SettingsEntry } from './ui/SettingsEntry'
 import { initPersistence } from './state/persistence'
 
 export default function App() {
@@ -11,9 +12,12 @@ export default function App() {
 
   return (
     <div className="app">
-      {/* The window has no title bar, so this invisible strip lets the
-          pasture show through while still giving the window a drag handle. */}
-      <div className="titlebar-drag" aria-hidden="true" />
+      {/* The window has no title bar, so this strip doubles as the window
+          drag handle. The settings entry carves a no-drag hole in it, and
+          native caption buttons float over its right end. */}
+      <div className="titlebar-drag">
+        <SettingsEntry />
+      </div>
       {/* Motion is part of the product; the app deliberately does not
           downgrade animations when the OS asks for reduced motion. */}
       <World />

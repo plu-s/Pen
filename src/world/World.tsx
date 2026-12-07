@@ -312,7 +312,9 @@ export function World() {
         state.penMenuId ||
         state.editingPenId ||
         state.searchOpen ||
-        state.rancherMenu,
+        state.rancherMenu ||
+        state.settingsOpen ||
+        state.helpOpen,
     ),
   )
 
@@ -746,8 +748,9 @@ export function World() {
         if (event.key === 'f' || event.key === 'F') {
           const inSearch = Boolean(target?.closest('.animal-search'))
           if (isTypingTarget(target) && !inSearch) return
-          event.preventDefault()
           const state = useFieldStore.getState()
+          event.preventDefault()
+          if (state.settingsOpen || state.helpOpen) return
           if (state.searchOpen) state.closeSearch()
           else state.openSearch()
         }
@@ -768,7 +771,9 @@ export function World() {
           state.editingPenId ||
           state.searchOpen ||
           state.rancherMenu ||
-          state.penMenuId
+          state.penMenuId ||
+          state.settingsOpen ||
+          state.helpOpen
         ) {
           return
         }
@@ -792,7 +797,9 @@ export function World() {
         state.editingPenId ||
         state.searchOpen ||
         state.rancherMenu ||
-        state.penMenuId
+        state.penMenuId ||
+        state.settingsOpen ||
+        state.helpOpen
       ) {
         return
       }

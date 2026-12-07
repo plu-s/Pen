@@ -16,55 +16,10 @@ import {
   setOnboardingDone,
   subscribeSettings,
 } from '../state/settings'
-
-type StepKey =
-  | 'createPen'
-  | 'addAnimal'
-  | 'enterPen'
-  | 'grazing'
-  | 'pin'
-
-interface GuideStep {
-  key: StepKey
-  label: string
-  instruction: string
-  detail: string
-}
-
-const STEPS: GuideStep[] = [
-  {
-    key: 'createPen',
-    label: '建圈',
-    instruction: '点牧场主，选「新建牛马圈」',
-    detail: '他会递出小菜单；给圈起个名字。',
-  },
-  {
-    key: 'addAnimal',
-    label: '添牛马',
-    instruction: '点圈里的「+」，添一头牛马',
-    detail: '在档案里起个名字再合上，它就会留下。',
-  },
-  {
-    key: 'enterPen',
-    label: '进圈',
-    instruction: '双击圈里的空地，进圈看看',
-    detail: '围栏或圈牌也可以；进去后左侧会挂出牛马纸签。',
-  },
-  {
-    key: 'grazing',
-    label: '放养',
-    instruction: '按住牛马，把它拖出窗口',
-    detail:
-      '拖到应用窗口外的桌面上就放养了；想收回时，把屏幕上的它再拖出屏幕边缘。',
-  },
-  {
-    key: 'pin',
-    label: '钉在屏幕',
-    instruction: '打开档案，点图钉钉在屏幕上',
-    detail:
-      '双击牛马打开档案，点工具栏的图钉；纸就会浮在桌面上，可以继续编辑。',
-  },
-]
+import {
+  GUIDE_STEPS as STEPS,
+  type GuideStepKey as StepKey,
+} from './guideContent'
 
 type CompletedMap = Record<StepKey, boolean>
 

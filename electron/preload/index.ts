@@ -102,6 +102,12 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
 
 const api: PenDesktopApi = {
   bootstrap,
+  platform:
+    process.platform === 'win32'
+      ? 'win32'
+      : process.platform === 'darwin'
+        ? 'darwin'
+        : 'other',
   save(document: RanchDocument): Promise<SaveResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.save, document) as Promise<SaveResult>
   },
