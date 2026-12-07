@@ -485,6 +485,17 @@ function stageBounds(display: Display): {
   }
 }
 
+/**
+ * Windows can re-add a taskbar button for a frameless window when it is
+ * shown or focused, even with `skipTaskbar: true` at construction time. The
+ * reminder stage must never look like a second app window, so re-assert the
+ * shell state whenever it becomes visible or takes focus.
+ */
+function keepStageOffTaskbar(win: BrowserWindow): void {
+  if (process.platform === 'darwin' || win.isDestroyed()) return
+  win.setSkipTaskbar(true)
+}
+
 function displayForPoint(x: number, y: number): Display {
   const displays = screen.getAllDisplays()
   return (
@@ -729,6 +740,7 @@ function presentStage(stage: OverlayStage): void {
   win.setAlwaysOnTop(true, 'floating')
   win.setIgnoreMouseEvents(true, { forward: true })
   win.showInactive()
+  keepStageOffTaskbar(win)
 }
 
 function restoreStagePassive(stage: OverlayStage): void {
@@ -737,6 +749,7 @@ function restoreStagePassive(stage: OverlayStage): void {
   win.blur()
   win.setFocusable(false)
   win.setIgnoreMouseEvents(true, { forward: true })
+  keepStageOffTaskbar(win)
 }
 
 function scheduleStageTeardown(stage: OverlayStage): void {
@@ -816,6 +829,12 @@ function createStage(display: Display): void {
     // Electron's default 800×600 and moving it later would let the renderer
     // compute the display centre from the default size.
     ...stageBounds(display),
+    // On Windows a tool window is structurally excluded from the taskbar and
+    // Alt+Tab (WS_EX_TOOLWINDOW), so a reminder stage can never look like a
+    // second app window even after it is shown or focused.
+    ...(process.platform === 'win32'
+      ? { type: 'toolbar' as const }
+      : {}),
     show: false,
     frame: false,
     transparent: true,
@@ -852,6 +871,9 @@ function createStage(display: Display): void {
   // so the renderer can decide when a beast, bubble or paper becomes
   // interactive.
   win.setIgnoreMouseEvents(true, { forward: true })
+  keepStageOffTaskbar(win)
+  win.on('show', () => keepStageOffTaskbar(win))
+  win.on('focus', () => keepStageOffTaskbar(win))
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()
@@ -982,6 +1004,7 @@ function openOverlayArchive(animalId: string, stage: OverlayStage): void {
       pinnedStage.win.setFocusable(true)
       presentStage(pinnedStage)
       pinnedStage.win.focus()
+      keepStageOffTaskbar(pinnedStage.win)
       sendStagePinned(pinnedStage)
     }
     return
@@ -1010,6 +1033,7 @@ function openOverlayArchive(animalId: string, stage: OverlayStage): void {
   win.setFocusable(true)
   presentStage(stage)
   win.focus()
+  keepStageOffTaskbar(win)
   notifyArchiveOpened(animalId)
   reconcileStages()
 }
@@ -1098,12 +1122,16 @@ function pinOverlayArchive(
   const stage = ensureStage(targetDisplayId)
   if (!stage) return
   stage.win.setFocusable(true)
+  keepStageOffTaskbar(stage.win)
   if (!stage.ready) return // did-finish-load replays the cached state
   const cached = archiveStates.get(animalId)
   if (cached) sendOverlayArchiveState(cached)
   sendStagePinned(stage)
   presentStage(stage)
-  if (focus) stage.win.focus()
+  if (focus) {
+    stage.win.focus()
+    keepStageOffTaskbar(stage.win)
+  }
 }
 
 function unpinOverlayArchive(animalId: string): void {
