@@ -8,6 +8,7 @@ import {
 import type { AnimalArchive, ReminderView } from '@shared/protocol'
 import { CowArt, HorseArt } from '../world/AnimalArt'
 import { temperLevelOf } from '../lib/temper'
+import { pointSegmentDistance, targetsInterlock } from './roaming'
 import { OverlayJournal } from './OverlayJournal'
 import { DragPreview } from './DragPreview'
 
@@ -22,6 +23,8 @@ interface ActiveReminder extends ReminderView {
 /** One transient bubble currently floating over a grazing beast. */
 interface GrazingBubble {
   key: string
+  /** The unfinished checklist row this bubble is quoting. */
+  text: string
   bornAt: number
   lifetime: number
 }
@@ -35,6 +38,10 @@ interface Roamer {
   facing: 1 | -1
   pauseUntil: number
   mode: 'walk' | 'graze'
+  /** Position when the current walk began, and when it was last checked. */
+  progressX: number
+  progressY: number
+  progressAt: number
   /** Held by the pointer: the simulation leaves its position alone. */
   dragging: boolean
 }
@@ -76,6 +83,16 @@ const GRAZE_COOLDOWN = 24000
 const GRAZE_GLOBAL_GAP = 1100
 const GRAZE_MAX_PER_PEN = 2
 const GRAZE_TICK_MS = 400
+/**
+ * A walking beast that has barely moved for this long is leaning into another
+ * body. Its target would hold it there forever (the separation push cancels
+ * every step), so it gives the target up and rests instead.
+ */
+const STUCK_WINDOW_MS = 1500
+/** Movement below this share of the expected stroll counts as blocked. */
+const STUCK_MOVE_RATIO = 0.35
+/** A hover bubble lingers a moment so the pointer can reach it to click. */
+const HOVER_BUBBLE_LINGER_MS = 180
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -122,6 +139,29 @@ function pickGrazeSpeaker(
     roll -= weights[index]
   }
   return candidates[candidates.length - 1]
+}
+
+/**
+ * What a grazing beast says: one unfinished checklist row, chosen fresh each
+ * time a bubble appears. A beast with an empty checklist but a name falls
+ * back to the name, exactly as it used to speak. Due reminders never use
+ * this path — they keep showing the title.
+ */
+function speechTextOf(item: ActiveReminder): string {
+  if (item.bubbleItems.length > 0) {
+    return item.bubbleItems[
+      Math.floor(Math.random() * item.bubbleItems.length)
+    ]
+  }
+  return item.title.trim() || '无题'
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false
+  }
+  return true
 }
 
 /** One pinned paper, the screen position of its centre, and its stack rank. */
@@ -368,10 +408,17 @@ export function OverlayApp() {
   const suppressOpenRef = useRef(0)
   /** Last observed pointer position, for re-arming without a fresh move. */
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
-  /** Which grazing beasts currently carry a transient bubble. */
-  const [speakingKeys, setSpeakingKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
+  /** Grazing bubbles that were started by the idle chatter scheduler. */
+  const [chatterTexts, setChatterTexts] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map())
+  /** Grazing bubbles that exist because the pointer is resting on a beast. */
+  const [hoverTexts, setHoverTexts] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
   )
+  /** The beast currently under the pointer, if it is grazing. */
+  const hoverKeyRef = useRef<string | null>(null)
+  const hoverTimersRef = useRef(new Map<string, number>())
   const grazeSpeakingRef = useRef<GrazingBubble[]>([])
   const grazeNextAtRef = useRef(new Map<string, number>())
   const grazeLastSpokeRef = useRef(new Map<string, number>())
@@ -435,6 +482,10 @@ export function OverlayApp() {
         window.clearTimeout(timer)
       }
       removeTimersRef.current.clear()
+      for (const timer of hoverTimersRef.current.values()) {
+        window.clearTimeout(timer)
+      }
+      hoverTimersRef.current.clear()
     },
     [],
   )
@@ -456,14 +507,27 @@ export function OverlayApp() {
     el.style.transform = `scaleX(${facing})`
   }
 
-  /** A short stroll target; grazing pauses between strolls let the animal
-      wander across the whole screen over time. */
-  function pickRoamTarget(roamer: Roamer, w: number, h: number) {
+  /**
+   * A short stroll target; grazing pauses between strolls let the animal
+   * wander across the whole screen over time. Candidates whose straight path
+   * would pass through another beast are rejected when possible: two walkers
+   * aimed past each other are exactly the face-off the separation pass alone
+   * can never resolve.
+   */
+  function pickRoamTarget(key: string, roamer: Roamer, w: number, h: number) {
     const size = sizeRef.current
     const mx = size / 2
     const my = (size * 0.73333) / 2
     const stroll = clamp(Math.min(w, h) * 0.2, 120, 320)
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const others: { x: number; y: number }[] = []
+    for (const [otherKey, other] of roamersRef.current) {
+      if (otherKey !== key) others.push({ x: other.x, y: other.y })
+    }
+    const requiredClearance = size * 0.95
+    let bestX = roamer.x
+    let bestY = roamer.y
+    let bestClearance = -Infinity
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       const angle = Math.random() * Math.PI * 2
       const distance = 40 + Math.random() * (stroll - 40)
       const x = clamp(
@@ -476,14 +540,36 @@ export function OverlayApp() {
         my,
         Math.max(my, h - my),
       )
-      if (Math.hypot(x - roamer.x, y - roamer.y) > size * 0.35) {
-        roamer.targetX = x
-        roamer.targetY = y
-        return
+      if (Math.hypot(x - roamer.x, y - roamer.y) <= size * 0.35) continue
+      let clearance = Infinity
+      for (const other of others) {
+        clearance = Math.min(
+          clearance,
+          pointSegmentDistance(
+            other.x,
+            other.y,
+            roamer.x,
+            roamer.y,
+            x,
+            y,
+          ),
+        )
+        // This candidate can no longer beat the best one; stop measuring.
+        if (clearance <= bestClearance) break
       }
+      if (clearance <= bestClearance) continue
+      bestClearance = clearance
+      bestX = x
+      bestY = y
+      if (clearance >= requiredClearance) break
     }
-    roamer.targetX = roamer.x
-    roamer.targetY = roamer.y
+    roamer.targetX = bestX
+    roamer.targetY = bestY
+    // The progress watch starts with the walk; a blocked beast is noticed
+    // within one window rather than leaning into another body indefinitely.
+    roamer.progressX = roamer.x
+    roamer.progressY = roamer.y
+    roamer.progressAt = performance.now()
   }
 
   /** Keep a beast fully on screen after separation nudges or a resize. */
@@ -509,6 +595,80 @@ export function OverlayApp() {
       roamer.pauseUntil = performance.now() + 500 + Math.random() * 1200
       modeOf(key, 'graze')
     }
+  }
+
+  function cancelHoverTimer(key: string) {
+    const timer = hoverTimersRef.current.get(key)
+    if (timer === undefined) return
+    window.clearTimeout(timer)
+    hoverTimersRef.current.delete(key)
+  }
+
+  function removeHoverBubble(key: string) {
+    cancelHoverTimer(key)
+    if (hoverKeyRef.current === key) hoverKeyRef.current = null
+    setHoverTexts((previous) => {
+      if (!previous.has(key)) return previous
+      const next = new Map(previous)
+      next.delete(key)
+      return next
+    })
+  }
+
+  /** The pointer settled on a released beast: quote one unfinished row. */
+  function showHoverBubble(key: string) {
+    const item = activeRef.current.find((entry) => entry.key === key)
+    if (!item || item.phase === 'leaving' || !item.grazing || item.mute) {
+      return
+    }
+    cancelHoverTimer(key)
+    setHoverTexts((previous) => {
+      if (previous.has(key)) return previous
+      const next = new Map(previous)
+      next.set(key, speechTextOf(item))
+      return next
+    })
+  }
+
+  /**
+   * Delay hiding by a beat so the pointer can travel from the beast to its
+   * bubble (the bubble is clickable) without the paper vanishing under it.
+   */
+  function scheduleHoverBubbleHide(key: string) {
+    if (hoverTimersRef.current.has(key)) return
+    const timer = window.setTimeout(() => {
+      hoverTimersRef.current.delete(key)
+      setHoverTexts((previous) => {
+        if (!previous.has(key)) return previous
+        const next = new Map(previous)
+        next.delete(key)
+        return next
+      })
+    }, HOVER_BUBBLE_LINGER_MS)
+    hoverTimersRef.current.set(key, timer)
+  }
+
+  /**
+   * Reconcile the hover bubble with what is under a pointer position. Used
+   * both by pointer moves (the window is click-through, so forwarded moves
+   * are the only guaranteed hover signal) and by the slow chatter tick, so a
+   * bubble also disappears when the beast wanders out from under a pointer
+   * that never moved.
+   */
+  function refreshHoverAt(clientX: number, clientY: number) {
+    const target = document.elementFromPoint(clientX, clientY)
+    const beast = target?.closest<HTMLElement>(
+      '.reminder-beast[data-beast-key]',
+    )
+    const hovering =
+      beast && target?.closest('.reminder-art, .reminder-bubble')
+        ? beast.dataset.beastKey ?? null
+        : null
+    if (hovering === hoverKeyRef.current) return
+    const previous = hoverKeyRef.current
+    hoverKeyRef.current = hovering
+    if (previous) scheduleHoverBubbleHide(previous)
+    if (hovering) showHoverBubble(hovering)
   }
 
   /**
@@ -580,6 +740,7 @@ export function OverlayApp() {
       removeTimersRef.current.delete(key)
       liveRef.current.delete(key)
       roamersRef.current.delete(key)
+      removeHoverBubble(key)
       setActive((previous) => previous.filter((item) => item.key !== key))
     }, LEAVE_MS)
     removeTimersRef.current.set(key, timer)
@@ -593,6 +754,7 @@ export function OverlayApp() {
       drag.wrapper.classList.remove('is-grabbed', 'is-outside')
       dragRef.current = null
     }
+    removeHoverBubble(key)
     suppressedRef.current.add(key)
     window.penOverlay?.removeBeast({
       penId: item.penId,
@@ -751,6 +913,9 @@ export function OverlayApp() {
     if (!roamer) return
     event.stopPropagation()
     event.currentTarget.setPointerCapture?.(event.pointerId)
+    // A carried beast should not keep quoting a row while it follows the
+    // pointer; the hover bubble belongs to resting under the cursor.
+    removeHoverBubble(key)
     const wrapper = beastRefs.current.get(key) ?? event.currentTarget
     dragRef.current = {
       key,
@@ -920,6 +1085,9 @@ export function OverlayApp() {
           facing: 1,
           pauseUntil: performance.now() + 500 + Math.random() * 1200,
           mode: 'graze',
+          progressX: landing.x,
+          progressY: landing.y,
+          progressAt: performance.now(),
           dragging: false,
         })
         liveRef.current.add(view.key)
@@ -968,7 +1136,8 @@ export function OverlayApp() {
           view.seed !== item.seed ||
           view.at !== item.at ||
           view.grazing !== item.grazing ||
-          view.mute !== item.mute)
+          view.mute !== item.mute ||
+          !sameStringList(view.bubbleItems, item.bubbleItems))
       ) {
         updates.set(item.key, view)
       }
@@ -987,6 +1156,7 @@ export function OverlayApp() {
                 at: view.at,
                 grazing: view.grazing,
                 mute: view.mute,
+                bubbleItems: view.bubbleItems,
               }
             : item
         }),
@@ -1043,7 +1213,7 @@ export function OverlayApp() {
         if (roamer.mode === 'graze') {
           roamer.mode = 'walk'
           modeOf(item.key, 'walk')
-          pickRoamTarget(roamer, w, h)
+          pickRoamTarget(item.key, roamer, w, h)
         }
 
         const dx = roamer.targetX - roamer.x
@@ -1054,6 +1224,33 @@ export function OverlayApp() {
           modeOf(item.key, 'graze')
           roamer.pauseUntil = time + 1500 + Math.random() * 3500
           continue
+        }
+        // A blocked walk never closes its target: the separation pass gives
+        // back exactly the step it took. If the beast has barely moved for a
+        // window, stop leaning in and rest; the next stroll tries elsewhere.
+        if (time - roamer.progressAt >= STUCK_WINDOW_MS) {
+          const elapsed = time - roamer.progressAt
+          const moved = Math.hypot(
+            roamer.x - roamer.progressX,
+            roamer.y - roamer.progressY,
+          )
+          roamer.progressAt = time
+          roamer.progressX = roamer.x
+          roamer.progressY = roamer.y
+          if (
+            moved <
+            Math.max(
+              3,
+              roamer.speed * (elapsed / 1000) * STUCK_MOVE_RATIO,
+            )
+          ) {
+            roamer.mode = 'graze'
+            modeOf(item.key, 'graze')
+            roamer.pauseUntil = time + 280 + Math.random() * 520
+            roamer.targetX = roamer.x
+            roamer.targetY = roamer.y
+            continue
+          }
         }
         const speed = roamer.speed
         const stepLength = Math.min(distance, speed * dt)
@@ -1079,6 +1276,17 @@ export function OverlayApp() {
             entry.roamer !== undefined,
         )
       const minDistance = sizeRef.current * 0.95
+      const stopForRegroup = (
+        key: string,
+        roamer: Roamer,
+        now: number,
+      ) => {
+        roamer.mode = 'graze'
+        modeOf(key, 'graze')
+        roamer.pauseUntil = now + 220 + Math.random() * 480
+        roamer.targetX = roamer.x
+        roamer.targetY = roamer.y
+      }
       for (let i = 0; i < roamers.length; i += 1) {
         for (let j = i + 1; j < roamers.length; j += 1) {
           const a = roamers[i].roamer
@@ -1093,6 +1301,18 @@ export function OverlayApp() {
             continue
           }
           if (distance >= minDistance) continue
+          if (
+            a.mode === 'walk' &&
+            b.mode === 'walk' &&
+            targetsInterlock(a, b)
+          ) {
+            // Two walkers aimed through each other would hold each other at
+            // this exact distance forever: each step forward is handed back
+            // by the separation below. Let both give up the target, rest a
+            // beat, and choose fresh directions once pushed apart.
+            stopForRegroup(roamers[i].key, a, time)
+            stopForRegroup(roamers[j].key, b, time)
+          }
           const push = (minDistance - distance) / 2
           const nx = dx / distance
           const ny = dy / distance
@@ -1131,6 +1351,13 @@ export function OverlayApp() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (archiveOpenRef.current) return
+      // The herd moves under a stationary pointer too: re-check the beast at
+      // the last known pointer position so a hover bubble follows what is
+      // actually there, not the previous move event.
+      if (!dragRef.current && !paperGestureRef.current) {
+        const point = lastPointerRef.current
+        if (point) refreshHoverAt(point.x, point.y)
+      }
       const now = performance.now()
       const herd = activeRef.current.filter(
         (item) => item.grazing && item.phase !== 'leaving',
@@ -1176,7 +1403,11 @@ export function OverlayApp() {
         if (now - grazeLastSpawnRef.current < GRAZE_GLOBAL_GAP) continue
 
         const speaker = pickGrazeSpeaker(
-          members,
+          // The beast under the pointer already shows a hover bubble; leave
+          // that quote in place instead of replacing it mid-read.
+          hoverKeyRef.current
+            ? members.filter((item) => item.key !== hoverKeyRef.current)
+            : members,
           grazeSpeakingRef.current,
           grazeLastSpokeRef.current,
           now,
@@ -1189,6 +1420,7 @@ export function OverlayApp() {
           ...grazeSpeakingRef.current,
           {
             key: speaker.key,
+            text: speechTextOf(speaker),
             bornAt: now,
             lifetime:
               GRAZE_LIFETIME_MIN +
@@ -1213,8 +1445,13 @@ export function OverlayApp() {
       }
 
       if (changed) {
-        setSpeakingKeys(
-          new Set(grazeSpeakingRef.current.map((bubble) => bubble.key)),
+        setChatterTexts(
+          new Map(
+            grazeSpeakingRef.current.map((bubble) => [
+              bubble.key,
+              bubble.text,
+            ]),
+          ),
         )
       }
     }, GRAZE_TICK_MS)
@@ -1241,6 +1478,9 @@ export function OverlayApp() {
         // empty space can dismiss it. Keep the stage armed even when the
         // pointer leaves the window (another display) so focus loss can be
         // observed and handled.
+        const previous = hoverKeyRef.current
+        hoverKeyRef.current = null
+        if (previous) scheduleHoverBubbleHide(previous)
         setInteractive(true)
         return
       }
@@ -1273,6 +1513,10 @@ export function OverlayApp() {
       setInteractive(
         Boolean(target?.closest('.reminder-art, .reminder-bubble, .journal')),
       )
+      // A released beast under the pointer quietly quotes one unfinished
+      // row. Reminders keep their standing title bubble, so they are ignored
+      // here.
+      refreshHoverAt(event.clientX, event.clientY)
     }
     const onPaperPointerDown = (event: PointerEvent) => {
       const target = event.target
@@ -1291,6 +1535,10 @@ export function OverlayApp() {
       if (archiveOpenRef.current) return
       paperGestureRef.current = false
       setInteractive(false)
+      lastPointerRef.current = null
+      const previous = hoverKeyRef.current
+      hoverKeyRef.current = null
+      if (previous) scheduleHoverBubbleHide(previous)
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('pointerdown', onPaperPointerDown, true)
@@ -1327,8 +1575,19 @@ export function OverlayApp() {
             item.kind === 'horse'
               ? `horse-variant-${variant}`
               : `animal-variant-${variant}`
-          return (            <div
+          // Reminders keep their standing title bubble. A released beast
+          // quotes one unfinished checklist row: idle chatter first, or a
+          // hover bubble while the pointer rests on it.
+          const bubbleText = item.grazing
+            ? !item.mute
+              ? chatterTexts.get(item.key) ??
+                hoverTexts.get(item.key)
+              : undefined
+            : item.title || '无题'
+          return (
+            <div
               key={item.key}
+              data-beast-key={item.key}
               ref={(element) => {
                 if (!element) {
                   beastRefs.current.delete(item.key)
@@ -1405,16 +1664,16 @@ export function OverlayApp() {
                     )}
                   </div>
                 </div>
-                {(!item.grazing || speakingKeys.has(item.key)) && (
+                {bubbleText !== undefined && (
                   <div
                     className="reminder-bubble"
-                    title={item.title || '无题'}
+                    title={bubbleText}
                     onDoubleClick={(event) => {
                       event.stopPropagation()
                       openArchive(item.animalId)
                     }}
                   >
-                    <strong title={item.title}>{item.title || '无题'}</strong>
+                    <strong title={bubbleText}>{bubbleText}</strong>
                   </div>
                 )}
               </div>

@@ -73,6 +73,8 @@ export const ANIMAL_SCALE_MAX = ANIMAL_SCALE_MIN * 1.2
 export const ANIMAL_TITLE_MAX = 200
 export const ANIMAL_ITEM_TEXT_MAX = 500
 export const ANIMAL_ITEMS_MAX = 500
+/** How many unfinished rows one released beast may quote, at most. */
+export const ANIMAL_BUBBLE_ITEMS_MAX = 32
 /** Three levels including the top one: 0, 1 and 2. */
 export const CHECKLIST_MAX_LEVEL = 2
 /** A new archive opens at 360×420. Resizing may shrink it down to these
@@ -121,6 +123,32 @@ export function animalProgress(
 
 export function isAnimalDone(animal: Pick<Animal, 'items'>): boolean {
   return animalProgress(animal).complete
+}
+
+/**
+ * The texts a released beast can quote in its screen bubble: unfinished
+ * rows only. A long checklist is thinned evenly instead of truncated, so
+ * the whole list (including grandchildren) is represented. Checked rows and
+ * empty draft rows never speak. The result is deterministic for a given
+ * checklist, which keeps reminder snapshots stable.
+ */
+export function unfinishedItemTexts(
+  animal: Pick<Animal, 'items'>,
+  limit = ANIMAL_BUBBLE_ITEMS_MAX,
+): string[] {
+  if (limit <= 0) return []
+  const texts = animal.items
+    .filter((item) => !item.done && item.text.trim() !== '')
+    .map((item) => item.text.trim())
+  if (texts.length <= limit) return texts
+  if (limit === 1) return [texts[0]]
+  // Include both ends, then step evenly through the rest.
+  const step = (texts.length - 1) / (limit - 1)
+  const picked: string[] = []
+  for (let index = 0; index < limit; index += 1) {
+    picked.push(texts[Math.round(index * step)])
+  }
+  return picked
 }
 
 /**

@@ -22,7 +22,12 @@ import {
   type OverlayRemoval,
   type ReminderView,
 } from '@shared/protocol'
-import { normalizeJournalSize, type RanchDocument } from '@shared/ranch'
+import {
+  ANIMAL_BUBBLE_ITEMS_MAX,
+  ANIMAL_ITEM_TEXT_MAX,
+  normalizeJournalSize,
+  type RanchDocument,
+} from '@shared/ranch'
 import { RanchRepository } from './ranchRepository'
 
 app.setName('Pen')
@@ -188,6 +193,19 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
     }
     if (seen.has(item.key)) continue
     seen.add(item.key)
+    // A released beast may quote unfinished rows. Unknown or malformed
+    // entries are skipped rather than rejecting the whole snapshot; the list
+    // is capped so one animal cannot bloat every overlay update.
+    const bubbleItems: string[] = []
+    if (Array.isArray(item.bubbleItems)) {
+      for (const entry of item.bubbleItems) {
+        if (typeof entry !== 'string') continue
+        const text = entry.slice(0, ANIMAL_ITEM_TEXT_MAX).trim()
+        if (text === '') continue
+        bubbleItems.push(text)
+        if (bubbleItems.length >= ANIMAL_BUBBLE_ITEMS_MAX) break
+      }
+    }
     const view: ReminderView = {
       key: item.key,
       penId: item.penId,
@@ -199,6 +217,7 @@ function sanitizeReminderList(value: unknown): ReminderView[] {
       temper: Math.max(0, Math.min(1, item.temper)),
       grazing: item.grazing === true,
       mute: item.mute === true,
+      bubbleItems,
     }
     if (item.spawn && typeof item.spawn === 'object') {
       const spawn = item.spawn as Record<string, unknown>

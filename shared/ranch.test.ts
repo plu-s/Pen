@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ANIMAL_BUBBLE_ITEMS_MAX,
   ANIMAL_ITEM_TEXT_MAX,
   ANIMAL_SCALE_MAX,
   ANIMAL_SCALE_MIN,
@@ -8,6 +9,7 @@ import {
   emptyDocument,
   isAnimalDone,
   normalizeDocument,
+  unfinishedItemTexts,
   type Animal,
   type ChecklistItem,
   type RanchDocument,
@@ -74,6 +76,31 @@ describe('checklist progress', () => {
       expect(animalScale(animal)).toBe(ANIMAL_SCALE_MIN)
       expect(isAnimalDone(animal)).toBe(false)
     }
+  })
+
+  it('quotes only unfinished rows, trimmed, and never empty drafts', () => {
+    const animal = animalWith([
+      item('a', ' 写周报 '),
+      item('b', '已完成的', true),
+      item('c', '   '),
+      item('d', '给豆角搭架', false, 1),
+    ])
+    expect(unfinishedItemTexts(animal)).toEqual(['写周报', '给豆角搭架'])
+    expect(unfinishedItemTexts(animal, 0)).toEqual([])
+  })
+
+  it('thins a long checklist evenly instead of truncating its tail', () => {
+    const animal = animalWith(
+      Array.from({ length: 100 }, (_, index) =>
+        item(`item-${index}`, `事项 ${index}`),
+      ),
+    )
+    const texts = unfinishedItemTexts(animal)
+    expect(texts).toHaveLength(ANIMAL_BUBBLE_ITEMS_MAX)
+    // Both ends are included, so late rows and grandchildren still speak.
+    expect(texts[0]).toBe('事项 0')
+    expect(texts.some((text) => /事项 (2[0-9]|3[0-9])/.test(text))).toBe(true)
+    expect(texts.at(-1)).toBe('事项 99')
   })
 
   it('counts checked non-empty rows and ignores empty drafts', () => {

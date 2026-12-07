@@ -125,9 +125,15 @@ export interface ReminderView {
   /** True when the beast is out grazing, not reminding: it shows transient
       bubbles only and is called home by dragging it off the screen. */
   grazing: boolean
-  /** True when the beast never gets a grazing bubble (no name, or already
-      fully grown). */
+  /** True when a released beast never gets a grazing bubble: already fully
+      grown, or nothing left to quote (no unfinished row and no name). */
   mute: boolean
+  /**
+   * Texts of unfinished checklist rows that a released beast may quote in
+   * its grazing bubble. Due reminders ignore this list and keep showing the
+   * animal's title.
+   */
+  bubbleItems: string[]
   /**
    * Screen coordinates where a freshly released beast was dropped. The
    * overlay uses them once to land the beast under the cursor; afterwards

@@ -6,6 +6,7 @@ import {
   useState,
 } from 'react'
 import { OVERLAY_MAX_BEASTS, type ReminderView } from '@shared/protocol'
+import { unfinishedItemTexts } from '@shared/ranch'
 import { findAnimal, isAnimalDone, useFieldStore } from '../state/store'
 import { findDueReminders } from '../lib/reminder'
 import { playReminderTune } from '../audio/sound'
@@ -66,6 +67,7 @@ export function ReminderController() {
         grazing: false,
         mute:
           isAnimalDone(entry.animal) || entry.animal.title.trim() === '',
+        bubbleItems: unfinishedItemTexts(entry.animal),
       })
     }
     const released = new Set(state.grazingAnimalIds)
@@ -76,6 +78,7 @@ export function ReminderController() {
         if (skip?.has(animal.id) || seen.has(animal.id)) continue
         seen.add(animal.id)
         const spawn = state.grazingSpawns[animal.id]
+        const bubbleItems = unfinishedItemTexts(animal)
         next.push({
           key: animal.id,
           penId: pen.id,
@@ -88,7 +91,12 @@ export function ReminderController() {
           seed: animal.seed,
           temper: isAnimalDone(animal) ? 0 : animal.temper,
           grazing: true,
-          mute: isAnimalDone(animal) || animal.title.trim() === '',
+          // A released beast speaks unfinished rows; the title only remains a
+          // fallback for a checklist that has nothing left to quote.
+          mute:
+            isAnimalDone(animal) ||
+            (animal.title.trim() === '' && bubbleItems.length === 0),
+          bubbleItems,
           ...(spawn ? { spawn: { x: spawn.x, y: spawn.y } } : {}),
         })
       }
