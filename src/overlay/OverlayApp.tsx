@@ -5,12 +5,19 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import type { AnimalArchive, ReminderView } from '@shared/protocol'
+import type {
+  AnimalArchive,
+  CarriedBeastPose,
+  OverlayStageInfo,
+  ReminderView,
+} from '@shared/protocol'
+import { DRAG_OUT_EDGE_PX, isPointAtOuterEdge } from '@shared/displays'
 import { CowArt, HorseArt } from '../world/AnimalArt'
 import { temperLevelOf } from '../lib/temper'
 import { pointSegmentDistance, targetsInterlock } from './roaming'
 import { OverlayJournal } from './OverlayJournal'
 import { DragPreview } from './DragPreview'
+import { CarriedBeast } from './CarriedBeast'
 
 type ReminderPhase = 'fading' | 'roaming' | 'leaving'
 
@@ -49,13 +56,26 @@ interface Roamer {
 interface BeastDrag {
   key: string
   pointerId: number
-  offsetX: number
-  offsetY: number
+  /**
+   * Screen-space offset from the pointer to the body centre. Keeping the
+   * offset in screen coordinates (instead of stage-local ones) means the
+   * carry stays continuous no matter which display's stage draws the body.
+   */
+  screenOffsetX: number
+  screenOffsetY: number
   startX: number
   startY: number
+  lastScreenX: number
+  lastScreenY: number
   moved: boolean
-  /** Whether the last pointer position was inside the stage's edge band. */
+  /** Whether the pointer was at the whole desktop's outer edge. */
   outside: boolean
+  /** The source stage's rendered body size, carried to the target stage. */
+  width: number
+  height: number
+  kind: CarriedBeastPose['kind']
+  seed: number
+  temper: number
   /** The art element that receives pointer capture. */
   element: HTMLDivElement
   /** The beast wrapper that carries the visual drag classes. */
@@ -63,8 +83,6 @@ interface BeastDrag {
 }
 
 const LEAVE_MS = 180
-/** Releasing a drag inside this many pixels of a stage edge removes it. */
-const DRAG_OUT_EDGE_PX = 18
 
 /* Grazing-herd chatter — the same cadence the pens use in the pasture, so a
    released herd talks now and then instead of wearing a standing label. */
@@ -100,20 +118,6 @@ function clamp(value: number, min: number, max: number): number {
 
 function beastWidth(width: number, height: number): number {
   return clamp(Math.min(width, height) * 0.14, 84, 128)
-}
-
-/**
- * A drag released at (or beyond) the stage edge carries the beast off the
- * screen. The edge band makes the gesture reachable even on displays whose
- * work area touches every physical screen edge.
- */
-function isNearStageEdge(x: number, y: number, w: number, h: number): boolean {
-  return (
-    x <= DRAG_OUT_EDGE_PX ||
-    y <= DRAG_OUT_EDGE_PX ||
-    x >= w - DRAG_OUT_EDGE_PX ||
-    y >= h - DRAG_OUT_EDGE_PX
-  )
 }
 
 /** Mirrors the pen's own speaker choice: grumpy animals pipe up more. */
@@ -408,6 +412,8 @@ export function OverlayApp() {
   const suppressOpenRef = useRef(0)
   /** Last observed pointer position, for re-arming without a fresh move. */
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
+  /** Which edges of this stage open into another display. */
+  const stageInfoRef = useRef<OverlayStageInfo | null>(null)
   /** Grazing bubbles that were started by the idle chatter scheduler. */
   const [chatterTexts, setChatterTexts] = useState<
     ReadonlyMap<string, string>
@@ -434,6 +440,12 @@ export function OverlayApp() {
 
   useEffect(() => {
     return window.penOverlay?.onReminders((next) => setReminders(next))
+  }, [])
+
+  useEffect(() => {
+    return window.penOverlay?.onStageInfo((info) => {
+      stageInfoRef.current = info
+    })
   }, [])
 
   useEffect(() => {
@@ -470,6 +482,18 @@ export function OverlayApp() {
   }, [])
 
   useEffect(() => {
+    return window.penOverlay?.onArchiveDismiss((notice) => {
+      // Main closed this stage's optimistic modal (the animal is pinned on
+      // another display, or that display's paper took the modal slot).
+      setArchiveAnimalId((current) =>
+        current === notice.animalId ? null : current,
+      )
+      setModalRestored(false)
+      setModalPosition(null)
+    })
+  }, [])
+
+  useEffect(() => {
     const onResize = () =>
       setViewport({ w: window.innerWidth, h: window.innerHeight })
     window.addEventListener('resize', onResize)
@@ -493,6 +517,18 @@ export function OverlayApp() {
   function modeOf(key: string, mode: 'walk' | 'graze') {
     const el = beastRefs.current.get(key)
     if (el && el.dataset.mode !== mode) el.dataset.mode = mode
+  }
+
+  /**
+   * Mirror the stage's click-through state in the main process. Kept in one
+   * place so a drag that ends outside this display, a closed archive and a
+   * pointer move cannot leave the renderer's mirror and the window's real
+   * hit-testing disagreeing.
+   */
+  function setStageInteractive(next: boolean) {
+    if (next === interactiveRef.current) return
+    interactiveRef.current = next
+    window.penOverlay?.setInteractive(next)
   }
 
   function moveBeast(key: string, x: number, y: number) {
@@ -746,30 +782,6 @@ export function OverlayApp() {
     removeTimersRef.current.set(key, timer)
   }
 
-  function removeBeast(key: string) {
-    const item = activeRef.current.find((entry) => entry.key === key)
-    if (!item || item.phase === 'leaving') return
-    const drag = dragRef.current
-    if (drag && drag.key === key) {
-      drag.wrapper.classList.remove('is-grabbed', 'is-outside')
-      dragRef.current = null
-    }
-    removeHoverBubble(key)
-    suppressedRef.current.add(key)
-    window.penOverlay?.removeBeast({
-      penId: item.penId,
-      animalId: item.animalId,
-      at: item.at,
-      grazing: item.grazing,
-    })
-    setActive((previous) =>
-      previous.map((entry) =>
-        entry.key === key ? { ...entry, phase: 'leaving' } : entry,
-      ),
-    )
-    scheduleRemoval(key)
-  }
-
   function openArchive(animalId: string) {
     if (archiveOpenRef.current) return
     if (performance.now() < suppressOpenRef.current) return
@@ -895,7 +907,8 @@ export function OverlayApp() {
     const next = Boolean(
       target?.closest('.reminder-art, .reminder-bubble, .journal'),
     )
-    if (next === interactiveRef.current) return
+    // Always send: main may have restored click-through while moving focus
+    // to another display's paper, so the local mirror can be stale here.
     interactiveRef.current = next
     window.penOverlay?.setInteractive(next)
     // The paper DOM must be gone before elementFromPoint can see what is
@@ -917,21 +930,51 @@ export function OverlayApp() {
     // pointer; the hover bubble belongs to resting under the cursor.
     removeHoverBubble(key)
     const wrapper = beastRefs.current.get(key) ?? event.currentTarget
+    const size = sizeRef.current
     dragRef.current = {
       key,
       pointerId: event.pointerId,
-      offsetX: roamer.x - event.clientX,
-      offsetY: roamer.y - event.clientY,
+      screenOffsetX: roamer.x + window.screenX - event.screenX,
+      screenOffsetY: roamer.y + window.screenY - event.screenY,
       startX: event.clientX,
       startY: event.clientY,
+      lastScreenX: event.screenX,
+      lastScreenY: event.screenY,
       moved: false,
       outside: false,
+      width: size,
+      height: size * 0.73333,
+      kind: item.kind,
+      seed: item.seed,
+      temper: item.temper,
       element: event.currentTarget,
       wrapper,
     }
     roamer.dragging = true
     roamer.pauseUntil = 0
     wrapper.classList.add('is-grabbed')
+  }
+
+  /**
+   * Stream the grabbed beast's screen-space pose to the main process. The
+   * source stage keeps the pointer capture; main relays the pose to whichever
+   * other display's stage the body is currently over, so the animal can cross
+   * a monitor boundary instead of being thrown off the stage.
+   */
+  function carryPose(drag: BeastDrag, roamer: Roamer): CarriedBeastPose {
+    return {
+      key: drag.key,
+      kind: drag.kind,
+      seed: drag.seed,
+      temper: drag.temper,
+      width: drag.width,
+      height: drag.height,
+      facing: roamer.facing,
+      x: drag.lastScreenX + drag.screenOffsetX,
+      y: drag.lastScreenY + drag.screenOffsetY,
+      pointerX: drag.lastScreenX,
+      pointerY: drag.lastScreenY,
+    }
   }
 
   function moveBeastDrag(event: ReactPointerEvent<HTMLDivElement>) {
@@ -944,7 +987,7 @@ export function OverlayApp() {
     }
     if (drag.moved && event.buttons === 0) {
       // The button came up without a pointerup reaching us (e.g. outside a
-      // captured window); settle the drag at this position.
+      // captured window); settle the drag at the last known position.
       finishBeastDrag(event, false)
       return
     }
@@ -960,15 +1003,22 @@ export function OverlayApp() {
       }
       drag.moved = true
     }
-    roamer.x = event.clientX + drag.offsetX
-    roamer.y = event.clientY + drag.offsetY
-    const { w, h } = viewportRef.current
-    drag.outside = isNearStageEdge(
-      event.clientX,
-      event.clientY,
-      w,
-      h,
-    )
+    drag.lastScreenX = event.screenX
+    drag.lastScreenY = event.screenY
+    // Position from screen coordinates: when the body crosses a display
+    // boundary the target stage draws it in the same physical spot.
+    roamer.x = event.screenX + drag.screenOffsetX - window.screenX
+    roamer.y = event.screenY + drag.screenOffsetY - window.screenY
+    const stageInfo = stageInfoRef.current
+    drag.outside = stageInfo
+      ? isPointAtOuterEdge(
+          event.screenX,
+          event.screenY,
+          stageInfo.bounds,
+          stageInfo.outerEdges,
+          DRAG_OUT_EDGE_PX,
+        )
+      : false
     drag.wrapper.classList.toggle('is-outside', drag.outside)
     moveBeast(drag.key, roamer.x, roamer.y)
     if (Math.abs(event.clientX - drag.startX) > 1) {
@@ -978,14 +1028,21 @@ export function OverlayApp() {
         faceBeast(drag.key, facing)
       }
     }
+    window.penOverlay?.carryBeast(carryPose(drag, roamer))
   }
 
-  function settleBeastDrag(
-    pointerId: number,
-    clientX: number,
-    clientY: number,
-    cancelled: boolean,
-  ) {
+  /** Re-evaluate click-through at the release point after a beast drag. */
+  function refreshStagePointer(drag: BeastDrag) {
+    const target = document.elementFromPoint(
+      drag.lastScreenX - window.screenX,
+      drag.lastScreenY - window.screenY,
+    )
+    setStageInteractive(
+      Boolean(target?.closest('.reminder-art, .reminder-bubble, .journal')),
+    )
+  }
+
+  function settleBeastDrag(pointerId: number, cancelled: boolean) {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== pointerId) return
     dragRef.current = null
@@ -994,28 +1051,106 @@ export function OverlayApp() {
     if (!roamer) return
     roamer.dragging = false
     if (drag.moved) suppressOpenRef.current = performance.now() + 300
-    const { w, h } = viewportRef.current
-    const removed =
-      !cancelled &&
-      drag.moved &&
-      (drag.outside || isNearStageEdge(clientX, clientY, w, h))
-    if (removed) {
-      removeBeast(drag.key)
-      return
-    }
+    // Stop the roam simulation while main resolves the drop; otherwise a
+    // walk target from before the grab can carry the body away from the
+    // release point for the first frame or two of the round trip.
     roamer.mode = 'graze'
     modeOf(drag.key, 'graze')
+    roamer.targetX = roamer.x
+    roamer.targetY = roamer.y
     roamer.pauseUntil = performance.now() + 700 + Math.random() * 900
+    if (drag.moved && !cancelled) {
+      // The main process owns the drop: an internal boundary hands the beast
+      // to the neighbouring stage, while the desktop's outer edge dismisses
+      // it. It answers with a result that keeps, moves or ejects this copy.
+      window.penOverlay?.carryBeast(carryPose(drag, roamer))
+      window.penOverlay?.dropBeast({
+        key: drag.key,
+        x: drag.lastScreenX,
+        y: drag.lastScreenY,
+      })
+      refreshStagePointer(drag)
+      return
+    }
+    // A cancelled gesture (or a press that never moved) stays on this stage.
+    window.penOverlay?.carryBeast(null)
     containRoamer(roamer)
     moveBeast(drag.key, roamer.x, roamer.y)
+    refreshStagePointer(drag)
   }
 
   function finishBeastDrag(
     event: ReactPointerEvent<HTMLDivElement>,
     cancelled: boolean,
   ) {
-    settleBeastDrag(event.pointerId, event.clientX, event.clientY, cancelled)
+    const drag = dragRef.current
+    if (
+      drag &&
+      !cancelled &&
+      event.type === 'pointerup' &&
+      Number.isFinite(event.screenX) &&
+      Number.isFinite(event.screenY)
+    ) {
+      // The release may carry the final pointer position even when no
+      // pointermove landed there; settle at the event's coordinates.
+      drag.lastScreenX = event.screenX
+      drag.lastScreenY = event.screenY
+    }
+    settleBeastDrag(event.pointerId, cancelled)
   }
+
+  /** Fade this stage's copy after another stage took the beast over. */
+  function fadeBeastOut(key: string) {
+    const item = activeRef.current.find((entry) => entry.key === key)
+    if (!item || item.phase === 'leaving') return
+    const drag = dragRef.current
+    if (drag && drag.key === key) {
+      drag.wrapper.classList.remove('is-grabbed', 'is-outside')
+      dragRef.current = null
+    }
+    removeHoverBubble(key)
+    setActive((previous) =>
+      previous.map((entry) =>
+        entry.key === key ? { ...entry, phase: 'leaving' } : entry,
+      ),
+    )
+    scheduleRemoval(key)
+  }
+
+  /**
+   * Drop this stage's copy after main dismissed the beast (outer edge).
+   * Suppression keeps a snapshot that still lists the animal from reviving
+   * it for the frame or two before the pasture hears about the removal.
+   */
+  function ejectBeast(key: string) {
+    const item = activeRef.current.find((entry) => entry.key === key)
+    if (!item) return
+    suppressedRef.current.add(key)
+    fadeBeastOut(key)
+  }
+
+  useEffect(() => {
+    return window.penOverlay?.onCarryResult((result) => {
+      if (result.outcome === 'kept') {
+        const roamer = roamersRef.current.get(result.key)
+        if (!roamer) return
+        // The drop was inside this stage's display: rest where it landed.
+        roamer.mode = 'graze'
+        modeOf(result.key, 'graze')
+        roamer.pauseUntil = performance.now() + 700 + Math.random() * 900
+        containRoamer(roamer)
+        moveBeast(result.key, roamer.x, roamer.y)
+        return
+      }
+      if (result.outcome === 'moved') {
+        // The target stage now owns the beast. Do not suppress it: a later
+        // drag back to this display must be able to add it again.
+        fadeBeastOut(result.key)
+        return
+      }
+      ejectBeast(result.key)
+    })
+  }, [])
 
   // Reconcile each snapshot: new keys fade in, vanished keys fade out.
   useEffect(() => {
@@ -1049,8 +1184,9 @@ export function OverlayApp() {
       ).length
       additions.forEach((view) => {
         let landing: { x: number; y: number }
-        if (view.grazing && view.spawn) {
-          // A beast dragged out of the app lands where it was dropped.
+        if (view.spawn) {
+          // A beast dragged out of the app or carried over from another
+          // display lands exactly where it was dropped.
           const halfW = sizeRef.current / 2
           const halfH = (sizeRef.current * 0.73333) / 2
           landing = {
@@ -1466,11 +1602,7 @@ export function OverlayApp() {
   // the main process re-arms click-through only when it (re)loads the stage,
   // never on a normal snapshot, so this mirror cannot drift out of sync.
   useEffect(() => {
-    const setInteractive = (next: boolean) => {
-      if (next === interactiveRef.current) return
-      interactiveRef.current = next
-      window.penOverlay?.setInteractive(next)
-    }
+    const setInteractive = setStageInteractive
     const onMove = (event: MouseEvent) => {
       lastPointerRef.current = { x: event.clientX, y: event.clientY }
       if (archiveOpenRef.current) {
@@ -1501,13 +1633,9 @@ export function OverlayApp() {
           return
         }
         // The button came up somewhere we never saw the pointerup. Settle
-        // the drag here so the beast cannot stay stuck in the air.
-        settleBeastDrag(
-          dragRef.current.pointerId,
-          event.clientX,
-          event.clientY,
-          false,
-        )
+        // at the last captured screen position so the beast cannot stay
+        // stuck in the air (and a release outside drops where it happened).
+        settleBeastDrag(dragRef.current.pointerId, false)
       }
       const target = document.elementFromPoint(event.clientX, event.clientY)
       setInteractive(
@@ -1529,10 +1657,11 @@ export function OverlayApp() {
       paperGestureRef.current = false
     }
     // Safety net if the pointer leaves the stage without a final move
-    // landing on empty ground. While an archive is open the backdrop must
-    // stay clickable across its whole display.
+    // landing on empty ground. While a beast or paper gesture is carried the
+    // stage must stay interactive: dropping click-through here would release
+    // the OS pointer capture and strand the gesture at the screen boundary.
     const onLeave = () => {
-      if (archiveOpenRef.current) return
+      if (archiveOpenRef.current || dragRef.current) return
       paperGestureRef.current = false
       setInteractive(false)
       lastPointerRef.current = null
@@ -1681,6 +1810,7 @@ export function OverlayApp() {
           )
         })}
         <DragPreview />
+        <CarriedBeast />
       </div>
       {pinnedPapers.length > 0 && (
         <div

@@ -5,6 +5,8 @@ import {
   Menu,
   protocol,
   screen,
+  type Display,
+  type WebContents,
 } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -17,11 +19,21 @@ import {
   type AnimalArchivePatch,
   type ArchiveStatePayload,
   type BootstrapPayload,
+  type CarriedBeastPose,
+  type CarryDrop,
+  type CarryDropResult,
   type DragPreviewBeast,
   type DragPreviewUpdate,
   type OverlayRemoval,
+  type OverlayStageInfo,
   type ReminderView,
 } from '@shared/protocol'
+import {
+  DRAG_OUT_EDGE_PX,
+  nearestDisplay,
+  resolveBeastDrop,
+  stageOuterEdges,
+} from '@shared/displays'
 import {
   ANIMAL_BUBBLE_ITEMS_MAX,
   ANIMAL_ITEM_TEXT_MAX,
@@ -79,20 +91,42 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null
-let overlayWindow: BrowserWindow | null = null
 let repository: RanchRepository
 let bootstrap: BootstrapPayload
-let overlayReady = false
+
+/**
+ * One transparent stage per display. Stages are created on demand and owned
+ * by the round that gives them something to draw: each beast, pinned paper
+ * and modal archive belongs to exactly one display's stage. This is what lets
+ * a herd stand on several monitors at once and a dragged beast cross a screen
+ * boundary instead of being thrown off the stage.
+ */
+interface OverlayStage {
+  win: BrowserWindow
+  displayId: number
+  ready: boolean
+  hideTimer: NodeJS.Timeout | null
+}
+
+const overlayStages = new Map<number, OverlayStage>()
 let currentReminders: ReminderView[] = []
-let overlayHideTimer: NodeJS.Timeout | null = null
-/** The animal whose modal archive is currently open on the overlay, if any. */
+/** The animal whose modal archive is currently open, and its stage display. */
 let archiveOpenId: string | null = null
-/** Pinned papers on the stage. Each paper is independent. */
+let archiveOpenDisplayId: number | null = null
+/** Pinned papers on the stages. Each paper is independent. */
 const pinnedArchiveIds: string[] = []
+const pinnedArchiveDisplay = new Map<string, number>()
 /** Latest archive snapshot per open paper, replayed after a stage reload. */
 const archiveStates = new Map<string, ArchiveStatePayload>()
 /** The beast currently carried out of the app window, if any. */
 let dragPreview: DragPreviewBeast | null = null
+/** The beast a stage is carrying between displays, with screen-space pose. */
+let carriedBeast: CarriedBeastPose | null = null
+let carriedSourceDisplayId: number | null = null
+/** Which display each on-screen beast lives on. */
+const beastDisplay = new Map<string, number>()
+/** Last landing point per beast, for cross-stage handoff and rescue. */
+const spawnOverrides = new Map<string, { x: number; y: number }>()
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -432,26 +466,158 @@ function sanitizeDragPreview(value: unknown): DragPreviewUpdate | null {
   }
 }
 
-/** Every paper the stage is currently drawing (modal first, then pins). */
-function openArchiveIds(): string[] {
+/* -------------------------------------------------------------------------
+ * Screen stages: one transparent window per display
+ * ---------------------------------------------------------------------- */
+
+function stageBounds(display: Display): {
+  x: number
+  y: number
+  width: number
+  height: number
+} {
+  const { x, y, width, height } = display.workArea
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  }
+}
+
+function displayForPoint(x: number, y: number): Display {
+  const displays = screen.getAllDisplays()
+  return (
+    nearestDisplay(displays, { x, y }) ??
+    screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) })
+  )
+}
+
+function cursorDisplay(): Display {
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+}
+
+function displayExists(displayId: number): boolean {
+  return screen.getAllDisplays().some((display) => display.id === displayId)
+}
+
+function stageInfoFor(display: Display): OverlayStageInfo {
+  const bounds = { ...display.bounds }
+  const others = screen
+    .getAllDisplays()
+    .filter((other) => other.id !== display.id)
+    .map((other) => ({ ...other.bounds }))
+  return { bounds, outerEdges: stageOuterEdges(bounds, others) }
+}
+
+function stageOfSender(sender: WebContents): OverlayStage | null {
+  for (const stage of overlayStages.values()) {
+    if (stage.win.webContents === sender) return stage
+  }
+  return null
+}
+
+function stageIsAlive(stage: OverlayStage): boolean {
+  return overlayStages.get(stage.displayId) === stage && !stage.win.isDestroyed()
+}
+
+function stageArchiveIds(displayId: number): string[] {
   const ids = new Set<string>()
-  if (archiveOpenId !== null) ids.add(archiveOpenId)
-  for (const animalId of pinnedArchiveIds) ids.add(animalId)
+  if (archiveOpenId !== null && archiveOpenDisplayId === displayId) {
+    ids.add(archiveOpenId)
+  }
+  for (const animalId of pinnedArchiveIds) {
+    if (pinnedArchiveDisplay.get(animalId) === displayId) ids.add(animalId)
+  }
   return [...ids]
+}
+
+function pinnedIdsOn(displayId: number): string[] {
+  return pinnedArchiveIds.filter(
+    (animalId) => pinnedArchiveDisplay.get(animalId) === displayId,
+  )
+}
+
+/** Send to the pasture renderer only while it can still receive messages. */
+function sendToMain(channel: string, ...args: unknown[]): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+  win.webContents.send(channel, ...args)
+}
+
+function sendStageReminders(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  const views: ReminderView[] = []
+  for (const view of currentReminders) {
+    if (beastDisplay.get(view.key) !== stage.displayId) continue
+    const spawn = spawnOverrides.get(view.key)
+    views.push(spawn ? { ...view, spawn } : view)
+  }
+  stage.win.webContents.send(IPC_CHANNELS.overlayState, views)
+}
+
+function sendStagePinned(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(
+    IPC_CHANNELS.overlayPinnedArchives,
+    pinnedIdsOn(stage.displayId),
+  )
+}
+
+function sendStageInfo(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  const display = screen
+    .getAllDisplays()
+    .find((entry) => entry.id === stage.displayId)
+  if (!display) return
+  stage.win.webContents.send(
+    IPC_CHANNELS.overlayStageInfo,
+    stageInfoFor(display),
+  )
+}
+
+function sendStageDragPreview(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(
+    IPC_CHANNELS.overlayDragPreview,
+    dragPreview ?? { active: false },
+  )
+}
+
+function broadcastStageDragPreview(): void {
+  for (const stage of overlayStages.values()) sendStageDragPreview(stage)
+}
+
+function sendStageCarry(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(IPC_CHANNELS.overlayCarryState, carriedBeast)
+}
+
+function broadcastCarry(except: OverlayStage | null): void {
+  for (const stage of overlayStages.values()) {
+    if (stage === except) continue
+    sendStageCarry(stage)
+  }
+}
+
+function sendCarryResult(
+  stage: OverlayStage,
+  result: CarryDropResult,
+): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(IPC_CHANNELS.overlayCarryResult, result)
+}
+
+/** Close a modal paper a stage opened optimistically. */
+function dismissStageArchive(stage: OverlayStage, animalId: string): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(IPC_CHANNELS.overlayArchiveDismiss, {
+    animalId,
+  })
 }
 
 function isArchiveOpen(animalId: string): boolean {
   return archiveOpenId === animalId || pinnedArchiveIds.includes(animalId)
-}
-
-/** Whether the stage must stay alive for something other than the herd. */
-function hasStageOccupants(): boolean {
-  return (
-    currentReminders.length > 0 ||
-    archiveOpenId !== null ||
-    pinnedArchiveIds.length > 0 ||
-    dragPreview !== null
-  )
 }
 
 function notifyArchiveOpened(animalId: string): void {
@@ -466,12 +632,17 @@ function notifyArchiveClosed(animalId: string): void {
   sendToMain(IPC_CHANNELS.archiveClosed, { animalId })
 }
 
-function sendPinnedArchives(): void {
-  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
-  overlayWindow.webContents.send(
-    IPC_CHANNELS.overlayPinnedArchives,
-    pinnedArchiveIds,
+function sendOverlayArchiveState(state: ArchiveStatePayload): void {
+  let displayId: number | null | undefined = pinnedArchiveDisplay.get(
+    state.animalId,
   )
+  if (archiveOpenId === state.animalId) {
+    displayId = archiveOpenDisplayId
+  }
+  if (displayId === null || displayId === undefined) return
+  const stage = overlayStages.get(displayId)
+  if (!stage || !stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(IPC_CHANNELS.overlayArchiveState, state)
 }
 
 /** Forget one paper's cached echo and tell the pasture renderer it is gone. */
@@ -480,48 +651,171 @@ function forgetArchive(animalId: string): void {
   notifyArchiveClosed(animalId)
 }
 
-/** Drop every open paper (stage reload / teardown). */
-function closeAllScreenArchives(): void {
-  const ids = openArchiveIds()
-  archiveOpenId = null
-  pinnedArchiveIds.length = 0
-  archiveStates.clear()
-  for (const animalId of ids) notifyArchiveClosed(animalId)
-  sendPinnedArchives()
+/** Drop every paper that belongs to one stage and report each as closed. */
+function clearStagePapers(displayId: number): string[] {
+  const closed = new Set<string>()
+  if (archiveOpenId !== null && archiveOpenDisplayId === displayId) {
+    closed.add(archiveOpenId)
+    archiveOpenId = null
+    archiveOpenDisplayId = null
+  }
+  for (let index = pinnedArchiveIds.length - 1; index >= 0; index -= 1) {
+    const animalId = pinnedArchiveIds[index]
+    if (pinnedArchiveDisplay.get(animalId) !== displayId) continue
+    pinnedArchiveIds.splice(index, 1)
+    pinnedArchiveDisplay.delete(animalId)
+    closed.add(animalId)
+  }
+  for (const animalId of closed) {
+    archiveStates.delete(animalId)
+    notifyArchiveClosed(animalId)
+  }
+  return [...closed]
 }
 
-/** Give the stage back to the desktop: no focus, no clicks. */
-function restoreOverlayPassive(): void {
-  const win = overlayWindow
-  if (!win || win.isDestroyed()) return
+function closeStageArchives(stage: OverlayStage): void {
+  clearStagePapers(stage.displayId)
+  if (stage.ready && !stage.win.isDestroyed()) sendStagePinned(stage)
+}
+
+/**
+ * Whether one stage still has something to draw. A beast carried towards a
+ * neighbouring display keeps both the source stage (it owns the pointer
+ * capture) and the target stage alive.
+ */
+function stageHasOccupants(displayId: number): boolean {
+  if (archiveOpenId !== null && archiveOpenDisplayId === displayId) {
+    return true
+  }
+  if (
+    pinnedArchiveIds.some(
+      (animalId) => pinnedArchiveDisplay.get(animalId) === displayId,
+    )
+  ) {
+    return true
+  }
+  if (
+    currentReminders.some(
+      (view) => beastDisplay.get(view.key) === displayId,
+    )
+  ) {
+    return true
+  }
+  if (carriedSourceDisplayId === displayId) return true
+  if (
+    carriedBeast &&
+    displayForPoint(carriedBeast.x, carriedBeast.y).id === displayId
+  ) {
+    return true
+  }
+  if (dragPreview?.outside) {
+    if (displayForPoint(dragPreview.x, dragPreview.y).id === displayId) {
+      return true
+    }
+  }
+  return false
+}
+
+function presentStage(stage: OverlayStage): void {
+  const win = stage.win
+  if (win.isDestroyed() || !stage.ready) return
+  if (stage.hideTimer) {
+    clearTimeout(stage.hideTimer)
+    stage.hideTimer = null
+  }
+  if (win.isVisible()) return
+  // Bounds were chosen at creation; moving the window here would race the
+  // renderer's first layout and shift the landing spots.
+  win.setAlwaysOnTop(true, 'floating')
+  win.setIgnoreMouseEvents(true, { forward: true })
+  win.showInactive()
+}
+
+function restoreStagePassive(stage: OverlayStage): void {
+  const win = stage.win
+  if (win.isDestroyed()) return
   win.blur()
   win.setFocusable(false)
   win.setIgnoreMouseEvents(true, { forward: true })
 }
 
-/**
- * A transparent, always-on-top stage. It starts non-focusable and is shown
- * with showInactive(), so reminders never bring the pasture window forward or
- * steal the keyboard. Opening an animal's archive on the stage is the one
- * exception: that session temporarily makes the window focusable so the
- * paper can be edited in place.
- *
- * The stage is single-use per show cycle: it is created on demand, shown only
- * once its page has finished loading, and destroyed after the last beast has
- * faded and no archive is open. A hidden window is therefore either still
- * loading or already gone — never a hide() + showInactive() transition, which
- * on Windows would stop mouse clicks from reaching the renderer.
- */
-function createOverlayWindow(): void {
-  if (overlayWindow && !overlayWindow.isDestroyed()) return
+function scheduleStageTeardown(stage: OverlayStage): void {
+  if (stage.hideTimer) return
+  stage.hideTimer = setTimeout(() => {
+    stage.hideTimer = null
+    if (!stageIsAlive(stage)) return
+    if (stageHasOccupants(stage.displayId)) return
+    destroyStage(stage)
+  }, 320)
+}
 
-  overlayReady = false
+function destroyStage(stage: OverlayStage): void {
+  if (!stageIsAlive(stage)) return
+  overlayStages.delete(stage.displayId)
+  if (stage.hideTimer) {
+    clearTimeout(stage.hideTimer)
+    stage.hideTimer = null
+  }
+  cleanupStageState(stage.displayId)
+  if (!stage.win.isDestroyed()) stage.win.destroy()
+}
+
+/**
+ * Release everything that belonged to a stage's display. Runs both for a
+ * deliberate teardown (before the window is destroyed) and for an unexpected
+ * close/crash (from the `closed` handler), exactly once.
+ */
+function cleanupStageState(displayId: number): void {
+  clearStagePapers(displayId)
+  if (carriedSourceDisplayId === displayId) {
+    carriedBeast = null
+    carriedSourceDisplayId = null
+    broadcastCarry(null)
+  }
+  // An unplugged display must not take its herd with it. `rehomeBeasts`
+  // no-ops while the app itself is shutting down.
+  rehomeBeasts(displayId)
+}
+
+function destroyAllStages(): void {
+  for (const stage of [...overlayStages.values()]) destroyStage(stage)
+}
+
+function reconcileStages(): void {
+  for (const stage of [...overlayStages.values()]) {
+    if (!stageIsAlive(stage)) continue
+    if (stageHasOccupants(stage.displayId)) presentStage(stage)
+    else scheduleStageTeardown(stage)
+  }
+}
+
+function ensureStage(displayId: number): OverlayStage | null {
+  const existing = overlayStages.get(displayId)
+  if (existing && stageIsAlive(existing)) return existing
+  const display = screen
+    .getAllDisplays()
+    .find((entry) => entry.id === displayId)
+  if (!display) return null
+  createStage(display)
+  return overlayStages.get(display.id) ?? null
+}
+
+/**
+ * Create the transparent always-on-top stage for one display. The stage is
+ * single-use per show cycle: it is created on demand, presented only once its
+ * page has loaded, and destroyed when nothing on that display needs it. A
+ * hidden stage is therefore either still loading or already gone — never a
+ * hide() + showInactive() transition, which on Windows would stop mouse
+ * clicks from reaching the renderer.
+ */
+function createStage(display: Display): void {
+  if (overlayStages.has(display.id)) return
+  let loadedOnce = false
   const win = new BrowserWindow({
     // Size and place the stage before the page ever lays out. Creating it at
     // Electron's default 800×600 and moving it later would let the renderer
-    // compute the "screen centre" from the default size — on a 1920×1080
-    // display that lands the first beast near the top-left corner.
-    ...overlayWindowBounds(),
+    // compute the display centre from the default size.
+    ...stageBounds(display),
     show: false,
     frame: false,
     transparent: true,
@@ -545,75 +839,90 @@ function createOverlayWindow(): void {
       backgroundThrottling: false,
     },
   })
-  overlayWindow = win
+  const stage: OverlayStage = {
+    win,
+    displayId: display.id,
+    ready: false,
+    hideTimer: null,
+  }
+  overlayStages.set(display.id, stage)
 
   win.setAlwaysOnTop(true, 'floating')
   // Keep the stage click-through, but ask Chromium to forward pointer moves
-  // so the renderer can decide when a beast or bubble becomes interactive.
+  // so the renderer can decide when a beast, bubble or paper becomes
+  // interactive.
   win.setIgnoreMouseEvents(true, { forward: true })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()
   })
-  // A first load may already have pinned papers registered before the page
-  // existed; only a reload invalidates a page's open papers.
-  let loadedOnce = false
   win.webContents.on('did-start-loading', () => {
-    if (overlayWindow !== win) return
-    overlayReady = false
+    if (!stageIsAlive(stage)) return
+    stage.ready = false
+    // A carried beast belongs to the page that was driving the drag; a
+    // reload drops the gesture, so no other stage may keep drawing it.
+    if (carriedSourceDisplayId === display.id) {
+      carriedBeast = null
+      carriedSourceDisplayId = null
+      broadcastCarry(null)
+    }
     // A page (re)load starts with its click-through mirror reset; make the
     // main process match so a reload can never leave the stage capturing
-    // clicks meant for the desktop. Any on-screen archive died with the page.
-    if (loadedOnce) closeAllScreenArchives()
+    // clicks meant for the desktop. Only this display's papers died.
+    if (loadedOnce) closeStageArchives(stage)
     win.setFocusable(false)
     win.setIgnoreMouseEvents(true, { forward: true })
   })
   win.webContents.on('did-finish-load', () => {
-    if (overlayWindow !== win) return
-    overlayReady = true
+    if (!stageIsAlive(stage)) return
+    stage.ready = true
     loadedOnce = true
-    // Papers can be pinned before the stage finishes loading (the pasture
-    // asked for one). Restore their focusability and ask the pasture
-    // renderer for a fresh echo of every open paper.
     win.setFocusable(
-      archiveOpenId !== null || pinnedArchiveIds.length > 0,
+      (archiveOpenId !== null &&
+        archiveOpenDisplayId === display.id) ||
+        pinnedIdsOn(display.id).length > 0,
     )
     // Replay archive data before the pinned list: the overlay preload
-    // buffers it, so a pinned paper can paint its content on the first frame.
-    for (const animalId of openArchiveIds()) {
+    // buffers it, so a pinned paper can paint its content on the first
+    // frame. Only this display's papers belong to this stage.
+    for (const animalId of stageArchiveIds(display.id)) {
       const state = archiveStates.get(animalId)
       if (state) sendOverlayArchiveState(state)
       notifyArchiveOpened(animalId)
     }
-    sendPinnedArchives()
-    sendOverlayState()
-    sendOverlayDragPreview()
-    const previewOutside = dragPreview?.outside === true
-    if (
-      currentReminders.length === 0 &&
-      !previewOutside &&
-      pinnedArchiveIds.length === 0
-    ) {
-      // A visible page with nothing left to draw (a reloaded stage without a
-      // herd) should not linger as an invisible click-through window. A
-      // hidden one is kept warm for a drag that may be starting.
-      if (win.isVisible()) scheduleOverlayTeardown()
+    sendStageInfo(stage)
+    sendStagePinned(stage)
+    sendStageReminders(stage)
+    sendStageDragPreview(stage)
+    if (carriedSourceDisplayId === display.id) {
+      // The source stage keeps drawing its own grabbed beast.
+      win.webContents.send(IPC_CHANNELS.overlayCarryState, null)
+    } else {
+      sendStageCarry(stage)
+    }
+    if (!stageHasOccupants(display.id)) {
+      // A loaded stage with nothing to draw (for example a drag that ended
+      // while it was loading) should not linger as an invisible window.
+      scheduleStageTeardown(stage)
       return
     }
     if (win.isVisible()) {
       win.setIgnoreMouseEvents(true, { forward: true })
       return
     }
-    // Never flash an empty stage while the page is still loading: present it
-    // only once it can actually draw the reminder set or the carried beast.
-    presentOverlayWindow(win)
+    presentStage(stage)
   })
   win.on('closed', () => {
-    if (overlayWindow !== win) return
-    overlayWindow = null
-    overlayReady = false
-    dragPreview = null
-    closeAllScreenArchives()
+    if (overlayStages.get(display.id) !== stage) {
+      // destroyStage already removed the entry and cleaned it up.
+      return
+    }
+    overlayStages.delete(display.id)
+    if (stage.hideTimer) {
+      clearTimeout(stage.hideTimer)
+      stage.hideTimer = null
+    }
+    cleanupStageState(display.id)
   })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -624,159 +933,158 @@ function createOverlayWindow(): void {
   }
 }
 
-function sendOverlayState(): void {
-  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
-  overlayWindow.webContents.send(
-    IPC_CHANNELS.overlayState,
-    currentReminders,
-  )
-}
-
-function overlayWindowBounds(): {
-  x: number
-  y: number
-  width: number
-  height: number
-} {
-  // Follow the monitor the user is actually on, not necessarily the one
-  // the pasture window was last using.
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const { x, y, width, height } = display.workArea
-  return {
-    x: Math.round(x),
-    y: Math.round(y),
-    width: Math.round(width),
-    height: Math.round(height),
+/**
+ * A display was unplugged or its stage crashed. Keep its herd visible by
+ * moving every beast there to the display under the pointer.
+ */
+function rehomeBeasts(removedDisplayId: number): void {
+  // During app shutdown the pasture is gone; do not create a new stage.
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const fallback = cursorDisplay()
+  let changed = false
+  for (const [key, displayId] of beastDisplay) {
+    if (displayId !== removedDisplayId) continue
+    beastDisplay.set(key, fallback.id)
+    spawnOverrides.delete(key)
+    changed = true
   }
-}
-
-/** Show a loaded stage on the cursor's display, without activating it. */
-function presentOverlayWindow(win: BrowserWindow): void {
-  // The bounds were chosen when the window was created; moving it here would
-  // race the renderer's first layout and re-introduce off-centre landings.
-  win.setAlwaysOnTop(true, 'floating')
-  win.setIgnoreMouseEvents(true, { forward: true })
-  win.showInactive()
-}
-
-/** Send to the pasture renderer only while it can still receive messages. */
-function sendToMain(channel: string, ...args: unknown[]): void {
-  const win = mainWindow
-  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
-  win.webContents.send(channel, ...args)
-}
-
-/** End a show cycle; hidden stages are never reused. */
-function destroyOverlayWindow(): void {
-  const win = overlayWindow
-  overlayWindow = null
-  overlayReady = false
-  // A carried beast cannot outlive the stage it is drawn on; forgetting it
-  // here would pin the next stage with a ghost preview forever.
-  dragPreview = null
-  closeAllScreenArchives()
-  if (win && !win.isDestroyed()) win.destroy()
+  if (!changed) return
+  const stage = ensureStage(fallback.id)
+  for (const other of overlayStages.values()) sendStageReminders(other)
+  if (stage) presentStage(stage)
+  reconcileStages()
 }
 
 /**
- * Drop a stale carried-beast state. The renderer streams the preview only
+ * Drop a stale carried-beast state. The pasture streams the preview only
  * while it is alive: a reload, a crash, or the main window closing mid-drag
- * means the ending `{active:false}` never arrives, and without this reset
- * the frozen preview would block every later teardown.
+ * means the ending `{active:false}` never arrives.
  */
 function clearDragPreview(): void {
   if (!dragPreview) return
   dragPreview = null
-  sendOverlayDragPreview()
-  if (!hasStageOccupants()) scheduleOverlayTeardown()
+  broadcastStageDragPreview()
+  reconcileStages()
 }
 
-/** Give the stage a moment to fade the last beast, then end the cycle. */
-function scheduleOverlayTeardown(): void {
-  if (overlayHideTimer) {
-    clearTimeout(overlayHideTimer)
-    overlayHideTimer = null
-  }
-  overlayHideTimer = setTimeout(() => {
-    overlayHideTimer = null
-    if (hasStageOccupants()) return
-    destroyOverlayWindow()
-  }, 320)
-}
-
-function showOverlayWindow(): void {
-  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
-  const win = overlayWindow
-  if (!win) return
-  // Already on screen: the renderer owns click-through, and re-positioning
-  // the stage on every snapshot would make it jump between monitors.
-  if (win.isVisible()) return
-  // Still loading: did-finish-load presents the stage once it is drawable.
-  if (!overlayReady) return
-  presentOverlayWindow(win)
-}
-
-/**
- * Open an animal's archive on the stage. This never touches the pasture
- * window: the paper is rendered by the overlay itself, directly on screen.
- * If that animal is already pinned, its paper is raised to the front
- * instead of creating a second modal copy.
- */
-function openOverlayArchive(animalId: string): void {
-  const win = overlayWindow
-  if (!win || win.isDestroyed() || !overlayReady) return
-  if (overlayHideTimer) {
-    clearTimeout(overlayHideTimer)
-    overlayHideTimer = null
-  }
+function openOverlayArchive(animalId: string, stage: OverlayStage): void {
+  const win = stage.win
+  if (win.isDestroyed() || !stage.ready) return
   // A pinned paper already owns this animal; keep it where the user put it.
-  if (pinnedArchiveIds.includes(animalId)) {
-    win.setFocusable(true)
-    if (!win.isVisible()) presentOverlayWindow(win)
-    win.focus()
+  const pinnedDisplay = pinnedArchiveDisplay.get(animalId)
+  if (pinnedDisplay !== undefined) {
+    // The requesting stage may have opened a local modal optimistically.
+    if (pinnedDisplay !== stage.displayId) {
+      dismissStageArchive(stage, animalId)
+    }
+    const pinnedStage = overlayStages.get(pinnedDisplay)
+    if (pinnedStage && !pinnedStage.win.isDestroyed()) {
+      pinnedStage.win.setFocusable(true)
+      presentStage(pinnedStage)
+      pinnedStage.win.focus()
+      sendStagePinned(pinnedStage)
+    }
     return
   }
   if (archiveOpenId !== null && archiveOpenId !== animalId) {
-    forgetArchive(archiveOpenId)
+    const previousId = archiveOpenId
+    const previousDisplay = archiveOpenDisplayId
+    archiveOpenId = null
+    archiveOpenDisplayId = null
+    archiveStates.delete(previousId)
+    notifyArchiveClosed(previousId)
+    if (previousDisplay !== null) {
+      const previousStage = overlayStages.get(previousDisplay)
+      if (previousStage && !previousStage.win.isDestroyed()) {
+        // That stage's renderer still shows its own copy of the modal.
+        dismissStageArchive(previousStage, previousId)
+        if (pinnedIdsOn(previousDisplay).length === 0) {
+          restoreStagePassive(previousStage)
+        }
+        sendStagePinned(previousStage)
+      }
+    }
   }
   archiveOpenId = animalId
+  archiveOpenDisplayId = stage.displayId
   win.setFocusable(true)
-  if (!win.isVisible()) presentOverlayWindow(win)
+  presentStage(stage)
   win.focus()
   notifyArchiveOpened(animalId)
+  reconcileStages()
 }
 
 function closeOverlayArchive(): void {
   if (archiveOpenId === null) return
   const animalId = archiveOpenId
+  const displayId = archiveOpenDisplayId
   archiveOpenId = null
+  archiveOpenDisplayId = null
   forgetArchive(animalId)
-  // Pinned papers keep the stage focusable; the last one leaving puts the
-  // stage back to sleep.
-  if (pinnedArchiveIds.length === 0) restoreOverlayPassive()
-  if (!hasStageOccupants()) scheduleOverlayTeardown()
+  if (displayId !== null) {
+    const stage = overlayStages.get(displayId)
+    if (stage && !stage.win.isDestroyed()) {
+      // Pinned papers on that stage keep it focusable; the last one leaving
+      // puts the stage back to sleep.
+      if (pinnedIdsOn(displayId).length === 0) restoreStagePassive(stage)
+      sendStagePinned(stage)
+    }
+  }
+  reconcileStages()
 }
 
 /**
- * Pin a paper to the stage. Pinning absorbs a modal paper with the same
- * animal and otherwise leaves any other papers where they are. `focus` is
- * false when the request comes from the pasture: the user keeps typing there
- * and can click the floating paper when they want it.
+ * Pin a paper to one display's stage. Pinning absorbs a modal paper with the
+ * same animal and otherwise leaves any other papers where they are. `focus`
+ * is false when the request comes from the pasture: the user keeps typing
+ * there and can click the floating paper when they want to.
  */
 function pinOverlayArchive(
   animalId: string,
   focus: boolean,
-  initialArchive?: AnimalArchive | null,
+  initialArchive: AnimalArchive | null | undefined,
+  requestedDisplayId: number | null,
 ): void {
+  const targetDisplayId =
+    pinnedArchiveDisplay.get(animalId) ??
+    requestedDisplayId ??
+    cursorDisplay().id
+  // Re-pinning keeps the paper's display; a new pin lands where the user is.
   const index = pinnedArchiveIds.indexOf(animalId)
   if (index >= 0) pinnedArchiveIds.splice(index, 1)
   pinnedArchiveIds.push(animalId)
-  notifyArchivePinned(animalId)
-  if (archiveOpenId === animalId) archiveOpenId = null
-  if (overlayHideTimer) {
-    clearTimeout(overlayHideTimer)
-    overlayHideTimer = null
+  pinnedArchiveDisplay.set(animalId, targetDisplayId)
+
+  // A modal copy of the same animal folds into the pinned one.
+  if (archiveOpenId === animalId) {
+    const previousDisplay = archiveOpenDisplayId
+    archiveOpenId = null
+    archiveOpenDisplayId = null
+    if (previousDisplay !== null) {
+      const previousStage = overlayStages.get(previousDisplay)
+      if (previousStage && !previousStage.win.isDestroyed()) {
+        // An overlay pin is the same renderer switching modes locally; a
+        // pasture pin (requestedDisplayId null) or a move to another display
+        // leaves that stage's optimistic modal behind, so close it.
+        if (
+          requestedDisplayId === null ||
+          previousDisplay !== targetDisplayId
+        ) {
+          dismissStageArchive(previousStage, animalId)
+        }
+        if (
+          previousDisplay !== targetDisplayId &&
+          pinnedIdsOn(previousDisplay).length === 0
+        ) {
+          restoreStagePassive(previousStage)
+        }
+        sendStagePinned(previousStage)
+      }
+    }
   }
+
+  notifyArchivePinned(animalId)
+  notifyArchiveOpened(animalId)
   // The pasture can hand over the paper's current contents with the pin, so
   // the first pinned frame is already complete (no "loading" blink).
   if (initialArchive !== undefined) {
@@ -786,135 +1094,241 @@ function pinOverlayArchive(
       archive: initialArchive,
     }
     archiveStates.set(animalId, state)
-    sendOverlayArchiveState(state)
   }
-  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
-  const win = overlayWindow
-  if (!win) return
-  win.setFocusable(true)
-  notifyArchiveOpened(animalId)
-  if (!overlayReady) return // did-finish-load presents and replays the state
+  const stage = ensureStage(targetDisplayId)
+  if (!stage) return
+  stage.win.setFocusable(true)
+  if (!stage.ready) return // did-finish-load replays the cached state
   const cached = archiveStates.get(animalId)
   if (cached) sendOverlayArchiveState(cached)
-  sendPinnedArchives()
-  if (!win.isVisible()) presentOverlayWindow(win)
-  if (focus) win.focus()
+  sendStagePinned(stage)
+  presentStage(stage)
+  if (focus) stage.win.focus()
 }
 
 function unpinOverlayArchive(animalId: string): void {
   const index = pinnedArchiveIds.indexOf(animalId)
   if (index < 0) return
+  const displayId = pinnedArchiveDisplay.get(animalId)
   pinnedArchiveIds.splice(index, 1)
-  sendPinnedArchives()
+  pinnedArchiveDisplay.delete(animalId)
+  const stage =
+    displayId !== undefined ? overlayStages.get(displayId) : undefined
+  if (stage && !stage.win.isDestroyed()) sendStagePinned(stage)
   forgetArchive(animalId)
-  if (pinnedArchiveIds.length === 0 && archiveOpenId === null) {
+  if (displayId !== undefined) {
     // Unpinning to a modal is two IPC messages (unpin, then open). Give the
-    // open a moment to arrive before dropping focus and click-through, so
-    // the paper never blinks through a passive stage.
+    // open a moment to arrive before dropping focus and click-through.
     setTimeout(() => {
-      if (pinnedArchiveIds.length === 0 && archiveOpenId === null) {
-        restoreOverlayPassive()
+      if (pinnedIdsOn(displayId).length > 0) return
+      const current = overlayStages.get(displayId)
+      if (!current || current.win.isDestroyed()) return
+      if (archiveOpenId === null || archiveOpenDisplayId !== displayId) {
+        restoreStagePassive(current)
       }
     }, 30)
   }
-  if (!hasStageOccupants()) scheduleOverlayTeardown()
-}
-
-function sendOverlayDragPreview(): void {
-  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
-  overlayWindow.webContents.send(
-    IPC_CHANNELS.overlayDragPreview,
-    dragPreview ?? { active: false },
-  )
-}
-
-/**
- * Move the stage to the display the carried beast is on. The stage is pinned
- * to one display for a whole reminder round, but a drag out of the app window
- * must follow the pointer across displays — otherwise the preview is clipped
- * by the old display's bounds and the beast would land on the wrong screen.
- * An open on-screen archive is never moved: the paper stays under the user's
- * hands while it is being edited.
- */
-function ensureOverlayOnDisplay(x: number, y: number): void {
-  const win = overlayWindow
-  if (
-    !win ||
-    win.isDestroyed() ||
-    archiveOpenId !== null ||
-    pinnedArchiveIds.length > 0
-  ) {
-    return
-  }
-  const target = screen.getDisplayNearestPoint({ x, y })
-  const current = screen.getDisplayMatching(win.getBounds())
-  if (target.id === current.id) return
-  const { x: nextX, y: nextY, width, height } = target.workArea
-  win.setBounds({
-    x: Math.round(nextX),
-    y: Math.round(nextY),
-    width: Math.round(width),
-    height: Math.round(height),
-  })
+  reconcileStages()
 }
 
 /**
  * Keep a carried beast visible after it leaves the app window: warm the
- * overlay at drag start, then show it and stream the beast while the pointer
- * is outside. The overlay never takes focus, so the drag keeps going.
+ * stage on the pointer's display, then show it and stream the beast while
+ * the pointer is outside. The stage never takes focus, so the drag keeps
+ * going, and the pasture window's clip can no longer hide the animal.
  */
 function applyDragPreview(update: DragPreviewUpdate): void {
   if (!update.active) {
     dragPreview = null
-    sendOverlayDragPreview()
-    if (!hasStageOccupants()) scheduleOverlayTeardown()
+    broadcastStageDragPreview()
+    reconcileStages()
     return
   }
   dragPreview = update
-  if (overlayHideTimer) {
-    clearTimeout(overlayHideTimer)
-    overlayHideTimer = null
+  if (update.outside) {
+    const display = displayForPoint(update.x, update.y)
+    const stage = ensureStage(display.id)
+    if (stage) presentStage(stage)
   }
-  if (!overlayWindow || overlayWindow.isDestroyed()) createOverlayWindow()
-  if (overlayReady) {
-    if (update.outside) ensureOverlayOnDisplay(update.x, update.y)
-    sendOverlayDragPreview()
-    if (update.outside) showOverlayWindow()
+  broadcastStageDragPreview()
+  reconcileStages()
+}
+
+function sanitizeCarriedBeast(value: unknown): CarriedBeastPose | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  if (
+    typeof item.key !== 'string' ||
+    item.key.length === 0 ||
+    item.key.length > 200 ||
+    (item.kind !== 'cow' && item.kind !== 'horse') ||
+    typeof item.seed !== 'number' ||
+    !Number.isFinite(item.seed) ||
+    typeof item.temper !== 'number' ||
+    !Number.isFinite(item.temper) ||
+    typeof item.width !== 'number' ||
+    !Number.isFinite(item.width) ||
+    typeof item.height !== 'number' ||
+    !Number.isFinite(item.height) ||
+    (item.facing !== 1 && item.facing !== -1) ||
+    typeof item.x !== 'number' ||
+    !Number.isFinite(item.x) ||
+    typeof item.y !== 'number' ||
+    !Number.isFinite(item.y) ||
+    typeof item.pointerX !== 'number' ||
+    !Number.isFinite(item.pointerX) ||
+    typeof item.pointerY !== 'number' ||
+    !Number.isFinite(item.pointerY)
+  ) {
+    return null
+  }
+  return {
+    key: item.key,
+    kind: item.kind,
+    seed: item.seed,
+    temper: Math.max(0, Math.min(1, item.temper)),
+    width: Math.max(16, Math.min(2000, item.width)),
+    height: Math.max(12, Math.min(1600, item.height)),
+    facing: item.facing,
+    x: item.x,
+    y: item.y,
+    pointerX: item.pointerX,
+    pointerY: item.pointerY,
   }
 }
 
-function sendOverlayArchiveState(state: ArchiveStatePayload): void {
-  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayReady) return
-  overlayWindow.webContents.send(
-    IPC_CHANNELS.overlayArchiveState,
-    state,
-  )
+function sanitizeCarryDrop(value: unknown): CarryDrop | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Record<string, unknown>
+  if (
+    typeof item.key !== 'string' ||
+    item.key.length === 0 ||
+    item.key.length > 200 ||
+    typeof item.x !== 'number' ||
+    !Number.isFinite(item.x) ||
+    typeof item.y !== 'number' ||
+    !Number.isFinite(item.y)
+  ) {
+    return null
+  }
+  return { key: item.key, x: item.x, y: item.y }
+}
+
+/** One stage is carrying a beast; let every other stage draw it. */
+function applyCarry(value: unknown, source: OverlayStage): void {
+  if (value === null) {
+    carriedBeast = null
+    carriedSourceDisplayId = null
+    broadcastCarry(null)
+    reconcileStages()
+    return
+  }
+  const beast = sanitizeCarriedBeast(value)
+  if (!beast) return
+  carriedBeast = beast
+  carriedSourceDisplayId = source.displayId
+  const target = displayForPoint(beast.x, beast.y)
+  const stage = ensureStage(target.id)
+  if (stage) presentStage(stage)
+  broadcastCarry(source)
+  reconcileStages()
+}
+
+/**
+ * The authoritative end of a carried-beast gesture. A release on the outer
+ * edge of the whole virtual desktop dismisses the reminder or calls the
+ * grazing beast home; a release anywhere else keeps it on (or moves it to)
+ * the display under its body. Internal screen boundaries never recall it.
+ */
+function applyCarryDrop(drop: CarryDrop, source: OverlayStage): void {
+  const view = currentReminders.find((entry) => entry.key === drop.key)
+  const beast =
+    carriedBeast && carriedBeast.key === drop.key ? carriedBeast : null
+  carriedBeast = null
+  carriedSourceDisplayId = null
+  broadcastCarry(null)
+  if (!view) {
+    sendCarryResult(source, { key: drop.key, outcome: 'removed' })
+    reconcileStages()
+    return
+  }
+  const resolution = resolveBeastDrop({
+    pointer: { x: drop.x, y: drop.y },
+    body: beast ? { x: beast.x, y: beast.y } : null,
+    displays: screen.getAllDisplays().map((display) => ({
+      id: display.id,
+      bounds: display.bounds,
+    })),
+    currentDisplayId: beastDisplay.get(view.key) ?? null,
+    removeBand: DRAG_OUT_EDGE_PX,
+  })
+  if (!resolution) {
+    sendCarryResult(source, { key: drop.key, outcome: 'kept' })
+    reconcileStages()
+    return
+  }
+  if (resolution.outcome === 'removed') {
+    sendCarryResult(source, { key: drop.key, outcome: 'removed' })
+    sendToMain(IPC_CHANNELS.overlayRemoved, {
+      penId: view.penId,
+      animalId: view.animalId,
+      at: view.at,
+      grazing: view.grazing,
+    })
+    reconcileStages()
+    return
+  }
+  if (resolution.outcome === 'kept') {
+    sendCarryResult(source, { key: drop.key, outcome: 'kept' })
+    reconcileStages()
+    return
+  }
+  // The body crossed a display boundary: reassign it and let the source
+  // fade while the target lands it at the drop point.
+  beastDisplay.set(view.key, resolution.displayId)
+  spawnOverrides.set(view.key, resolution.spawn)
+  const targetStage = ensureStage(resolution.displayId)
+  sendStageReminders(source)
+  if (targetStage) {
+    sendStageReminders(targetStage)
+    presentStage(targetStage)
+  }
+  sendCarryResult(source, { key: drop.key, outcome: 'moved' })
+  reconcileStages()
+}
+
+/** Give every beast an owner display before its snapshot is routed. */
+function reconcileBeastDisplays(): void {
+  const present = new Set<string>()
+  for (const view of currentReminders) {
+    present.add(view.key)
+    const current = beastDisplay.get(view.key)
+    if (current !== undefined && displayExists(current)) continue
+    const display = view.spawn
+      ? displayForPoint(view.spawn.x, view.spawn.y)
+      : cursorDisplay()
+    beastDisplay.set(view.key, display.id)
+    if (view.spawn) {
+      spawnOverrides.set(view.key, { ...view.spawn })
+    } else {
+      spawnOverrides.delete(view.key)
+    }
+  }
+  for (const key of [...beastDisplay.keys()]) {
+    if (present.has(key)) continue
+    beastDisplay.delete(key)
+    spawnOverrides.delete(key)
+  }
 }
 
 function applyReminderState(list: ReminderView[]): void {
   currentReminders = list
-  if (overlayHideTimer) {
-    clearTimeout(overlayHideTimer)
-    overlayHideTimer = null
+  reconcileBeastDisplays()
+  for (const displayId of new Set(beastDisplay.values())) {
+    ensureStage(displayId)
   }
-
-  if (list.length === 0) {
-    sendOverlayState()
-    // An open or pinned paper or a carried beast outlives the herd; the
-    // stage is torn down when they finish (or when another snapshot arrives).
-    if (
-      archiveOpenId !== null ||
-      pinnedArchiveIds.length > 0 ||
-      dragPreview !== null
-    ) {
-      return
-    }
-    scheduleOverlayTeardown()
-    return
-  }
-
-  showOverlayWindow()
-  sendOverlayState()
+  for (const stage of overlayStages.values()) sendStageReminders(stage)
+  reconcileStages()
 }
 
 function registerIpc(): void {
@@ -954,42 +1368,65 @@ function registerIpc(): void {
   })
 
   ipcMain.on(IPC_CHANNELS.overlayRemoval, (event, value: unknown) => {
-    if (event.sender !== overlayWindow?.webContents) return
+    if (!stageOfSender(event.sender)) return
     const removal = sanitizeRemoval(value)
     if (!removal) return
     sendToMain(IPC_CHANNELS.overlayRemoved, removal)
   })
 
   ipcMain.on(IPC_CHANNELS.overlayInteractive, (event, value: unknown) => {
-    if (event.sender !== overlayWindow?.webContents) return
-    const win = overlayWindow
-    if (!win || win.isDestroyed()) return
-    win.setIgnoreMouseEvents(value !== true, { forward: true })
+    const stage = stageOfSender(event.sender)
+    if (!stage || stage.win.isDestroyed()) return
+    stage.win.setIgnoreMouseEvents(value !== true, { forward: true })
   })
 
   ipcMain.on(IPC_CHANNELS.overlayArchiveOpen, (event, value: unknown) => {
-    if (event.sender !== overlayWindow?.webContents) return
+    const stage = stageOfSender(event.sender)
+    if (!stage) return
     const animalId = readAnimalId(value)
     if (!animalId) return
-    openOverlayArchive(animalId)
+    openOverlayArchive(animalId, stage)
   })
 
   ipcMain.on(IPC_CHANNELS.overlayArchiveClose, (event) => {
-    if (event.sender !== overlayWindow?.webContents) return
+    const stage = stageOfSender(event.sender)
+    if (!stage) return
+    // A stage may only close the modal it currently hosts. A blur-driven
+    // close from the display whose paper was just superseded must not close
+    // the new paper on another display.
+    if (
+      archiveOpenId === null ||
+      archiveOpenDisplayId !== stage.displayId
+    ) {
+      return
+    }
     closeOverlayArchive()
   })
 
   ipcMain.on(IPC_CHANNELS.overlayArchivePin, (event, value: unknown) => {
-    if (event.sender !== overlayWindow?.webContents) return
+    const stage = stageOfSender(event.sender)
+    if (!stage) return
     const animalId = readAnimalId(value)
-    if (!animalId || archiveOpenId !== animalId) return
-    pinOverlayArchive(animalId, true)
+    if (
+      !animalId ||
+      archiveOpenId !== animalId ||
+      archiveOpenDisplayId !== stage.displayId
+    ) {
+      return
+    }
+    pinOverlayArchive(animalId, true, undefined, stage.displayId)
   })
 
   ipcMain.on(IPC_CHANNELS.overlayArchiveUnpin, (event, value: unknown) => {
-    if (event.sender !== overlayWindow?.webContents) return
+    const stage = stageOfSender(event.sender)
+    if (!stage) return
     const animalId = readAnimalId(value)
-    if (!animalId) return
+    if (
+      !animalId ||
+      pinnedArchiveDisplay.get(animalId) !== stage.displayId
+    ) {
+      return
+    }
     unpinOverlayArchive(animalId)
   })
 
@@ -997,11 +1434,13 @@ function registerIpc(): void {
     if (event.sender !== mainWindow?.webContents) return
     const request = readPinArchive(value)
     if (!request) return
-    pinOverlayArchive(request.animalId, false, request.archive)
+    // A pasture pin lands on the display under the user's pointer; a paper
+    // that is already pinned keeps the display it lives on.
+    pinOverlayArchive(request.animalId, false, request.archive, null)
   })
 
   ipcMain.on(IPC_CHANNELS.overlayArchiveEdit, (event, value: unknown) => {
-    if (event.sender !== overlayWindow?.webContents) return
+    if (!stageOfSender(event.sender)) return
     const request = readArchiveEdit(value)
     if (!request || !isArchiveOpen(request.animalId)) return
     sendToMain(IPC_CHANNELS.archiveEditRequest, request)
@@ -1020,6 +1459,20 @@ function registerIpc(): void {
     const update = sanitizeDragPreview(value)
     if (!update) return
     applyDragPreview(update)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayCarry, (event, value: unknown) => {
+    const stage = stageOfSender(event.sender)
+    if (!stage) return
+    applyCarry(value, stage)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayCarryDrop, (event, value: unknown) => {
+    const stage = stageOfSender(event.sender)
+    if (!stage) return
+    const drop = sanitizeCarryDrop(value)
+    if (!drop) return
+    applyCarryDrop(drop, stage)
   })
 }
 
@@ -1130,11 +1583,7 @@ function createWindow(): void {
   })
 
   mainWindow.on('closed', () => {
-    if (overlayHideTimer) {
-      clearTimeout(overlayHideTimer)
-      overlayHideTimer = null
-    }
-    destroyOverlayWindow()
+    destroyAllStages()
     mainWindow = null
   })
 
@@ -1159,6 +1608,31 @@ async function start(): Promise<void> {
   bootstrap = await repository.initialize()
 
   registerIpc()
+
+  // Displays may be unplugged, rescaled or rearranged while the app runs.
+  // Keep every live stage on its display's current work area, and drop the
+  // stage (rehoming its herd) when its display disappears.
+  screen.on('display-metrics-changed', () => {
+    for (const stage of overlayStages.values()) {
+      if (stage.win.isDestroyed()) continue
+      const display = screen
+        .getAllDisplays()
+        .find((entry) => entry.id === stage.displayId)
+      if (!display) continue
+      stage.win.setBounds(stageBounds(display))
+      sendStageInfo(stage)
+    }
+  })
+  screen.on('display-added', () => {
+    // A new neighbour can turn an existing stage's outer edge into an
+    // internal monitor boundary; refresh every cue.
+    for (const stage of overlayStages.values()) sendStageInfo(stage)
+  })
+  screen.on('display-removed', (_event, display) => {
+    const stage = overlayStages.get(display.id)
+    if (stage) destroyStage(stage)
+    for (const other of overlayStages.values()) sendStageInfo(other)
+  })
 
   // Windows hides the application menu (the window has its own controls).
   // macOS keeps the standard menu so Cmd+Q / Cmd+C / Cmd+V keep working.

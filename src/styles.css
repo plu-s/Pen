@@ -3000,6 +3000,19 @@ textarea {
   transition: opacity 400ms ease, width 350ms ease, height 350ms ease;
 }
 
+/* The carried copy dims at the whole desktop's outer edge, matching the
+   grabbed beast on the source display. Internal monitor boundaries never
+   dim: releasing there hands the beast to the neighbouring stage. */
+.drag-preview-beast.is-outside {
+  opacity: 0.32;
+  transition: opacity 120ms ease;
+}
+
+.drag-preview-beast.is-outside.is-leaving {
+  opacity: 0;
+  transition: opacity 400ms ease, width 350ms ease, height 350ms ease;
+}
+
 .drag-preview-facing {
   width: 100%;
   height: 100%;

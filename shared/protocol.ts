@@ -7,6 +7,7 @@ import {
   type JournalSize,
   type RanchDocument,
 } from './ranch'
+import type { StageOuterEdges } from './displays'
 
 /** IPC channel names shared by main, preload and the two renderers. */
 export const IPC_CHANNELS = {
@@ -31,6 +32,8 @@ export const IPC_CHANNELS = {
   overlayArchivePin: 'pen:overlay-archive-pin',
   /** Overlay renderer → main process: remove one pinned archive. */
   overlayArchiveUnpin: 'pen:overlay-archive-unpin',
+  /** Main process → overlay renderer: close this stage's local modal paper. */
+  overlayArchiveDismiss: 'pen:overlay-archive-dismiss',
   /** Main process → overlay renderer: the pinned archive ids on the stage. */
   overlayPinnedArchives: 'pen:overlay-pinned-archives',
   /** Pasture renderer → main process: pin this animal's archive on screen. */
@@ -49,6 +52,16 @@ export const IPC_CHANNELS = {
   archiveState: 'pen:archive-state',
   /** Main process → overlay renderer: the current archive state. */
   overlayArchiveState: 'pen:overlay-archive-state',
+  /** Main process → overlay renderer: the stage's screen-edge facts. */
+  overlayStageInfo: 'pen:overlay-stage-info',
+  /** Overlay renderer → main process: a beast carried between displays. */
+  overlayCarry: 'pen:overlay-carry',
+  /** Main process → other overlay stages: draw this carried beast. */
+  overlayCarryState: 'pen:overlay-carry-state',
+  /** Overlay renderer → main process: release the carried beast here. */
+  overlayCarryDrop: 'pen:overlay-carry-drop',
+  /** Main process → overlay renderer: how that drop was resolved. */
+  overlayCarryResult: 'pen:overlay-carry-result',
   /** Main renderer → main process: the beast currently being carried. */
   dragPreview: 'pen:drag-preview',
   /** Main process → overlay renderer: draw/move the carried beast. */
@@ -135,9 +148,10 @@ export interface ReminderView {
    */
   bubbleItems: string[]
   /**
-   * Screen coordinates where a freshly released beast was dropped. The
-   * overlay uses them once to land the beast under the cursor; afterwards
-   * the normal roaming simulation takes over.
+   * Screen coordinates where a freshly added beast should land once. The
+   * overlay uses it for a grazing beast dropped from the pasture and for any
+   * beast carried between stage displays; afterwards the normal roaming
+   * simulation takes over.
    */
   spawn?: { x: number; y: number }
 }
@@ -212,6 +226,59 @@ export interface DragPreviewBeast {
 }
 
 export type DragPreviewUpdate = DragPreviewBeast | { active: false }
+
+/**
+ * A beast being dragged on the screen overlay. Its pose is expressed in
+ * screen coordinates so the stage on the display under the pointer can draw
+ * the body at exactly the same physical spot while the source stage keeps the
+ * pointer captured.
+ */
+export interface CarriedBeastPose {
+  key: string
+  kind: AnimalKind
+  seed: number
+  temper: number
+  /** The source stage's rendered body size, in CSS pixels. */
+  width: number
+  height: number
+  facing: 1 | -1
+  /** Screen coordinates of the body's visual centre. */
+  x: number
+  y: number
+  /**
+   * Pointer screen coordinates at the same instant. The target stage uses
+   * them to show the same outer-edge dismissal cue as the source stage.
+   */
+  pointerX: number
+  pointerY: number
+}
+
+export interface CarryDrop {
+  key: string
+  /** Pointer screen coordinates; they decide the target display. */
+  x: number
+  y: number
+}
+
+/**
+ * How a drop was resolved: `kept` leaves the beast on its current stage,
+ * `moved` reassigns it to the display under the pointer, and `removed`
+ * dismisses the reminder or calls the grazing beast home.
+ */
+export type CarryDropOutcome = 'kept' | 'moved' | 'removed'
+
+export interface CarryDropResult {
+  key: string
+  outcome: CarryDropOutcome
+}
+
+/** Facts about the stage's display that only the main process can know. */
+export interface OverlayStageInfo {
+  /** This stage display's bounds in screen coordinates. */
+  bounds: { x: number; y: number; width: number; height: number }
+  /** Edges of that display that border no other display. */
+  outerEdges: StageOuterEdges
+}
 
 /** Main process → overlay: which animal's archive to open. */
 export interface ArchiveOpenRequest {
@@ -297,6 +364,11 @@ export interface PenOverlayApi {
   unpinArchive(animalId: string): void
   /** The pinned archive ids currently on the stage. */
   onPinnedArchives(listener: (animalIds: string[]) => void): () => void
+  /**
+   * The main process closed this stage's modal paper (a pinned paper owned
+   * the animal, or another display's paper took the single modal slot).
+   */
+  onArchiveDismiss(listener: (notice: ArchiveCloseNotice) => void): () => void
   /** Edit the currently open archive. */
   editArchive(request: ArchiveEditRequest): void
   onArchiveState(
@@ -306,6 +378,20 @@ export interface PenOverlayApi {
   onDragPreview(
     listener: (update: DragPreviewUpdate) => void,
   ): () => void
+  /**
+   * Stream a stage beast carried towards another display, or end the carry
+   * with null. The source stage keeps the pointer capture; every other stage
+   * draws the body while it is inside its own display.
+   */
+  carryBeast(beast: CarriedBeastPose | null): void
+  /** Release the carried beast at a pointer position in screen coordinates. */
+  dropBeast(drop: CarryDrop): void
+  /** Another stage is carrying a beast; draw it when it is on this display. */
+  onCarryState(listener: (state: CarriedBeastPose | null) => void): () => void
+  /** The main process resolved this stage's drop. */
+  onCarryResult(listener: (result: CarryDropResult) => void): () => void
+  /** Which edges of this stage continue into another display. */
+  onStageInfo(listener: (info: OverlayStageInfo) => void): () => void
 }
 
 /**

@@ -1,10 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/protocol'
 import type {
+  ArchiveCloseNotice,
   ArchiveEditRequest,
   ArchiveStatePayload,
+  CarriedBeastPose,
+  CarryDrop,
+  CarryDropResult,
   DragPreviewUpdate,
   OverlayRemoval,
+  OverlayStageInfo,
   PenOverlayApi,
   ReminderView,
 } from '@shared/protocol'
@@ -54,6 +59,19 @@ ipcRenderer.on(IPC_CHANNELS.overlayPinnedArchives, (_event, value) => {
   }
 })
 
+const archiveDismissListeners = new Set<
+  (notice: ArchiveCloseNotice) => void
+>()
+
+ipcRenderer.on(IPC_CHANNELS.overlayArchiveDismiss, (_event, value) => {
+  if (!value || typeof value !== 'object') return
+  const notice = value as ArchiveCloseNotice
+  if (typeof notice.animalId !== 'string' || notice.animalId.length === 0) {
+    return
+  }
+  for (const listener of archiveDismissListeners) listener(notice)
+})
+
 let latestDragPreview: DragPreviewUpdate | null = null
 const dragPreviewListeners = new Set<
   (update: DragPreviewUpdate) => void
@@ -64,6 +82,39 @@ ipcRenderer.on(IPC_CHANNELS.overlayDragPreview, (_event, value) => {
   if (typeof (value as { active?: unknown }).active !== 'boolean') return
   latestDragPreview = value as DragPreviewUpdate
   for (const listener of dragPreviewListeners) listener(latestDragPreview)
+})
+
+let latestStageInfo: OverlayStageInfo | null = null
+const stageInfoListeners = new Set<(info: OverlayStageInfo) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.overlayStageInfo, (_event, value) => {
+  if (!value || typeof value !== 'object') return
+  const info = value as OverlayStageInfo
+  if (!info.outerEdges || typeof info.outerEdges !== 'object') return
+  latestStageInfo = info
+  for (const listener of stageInfoListeners) listener(info)
+})
+
+/**
+ * A beast carried by another stage. `null` ends the carry; it is buffered
+ * and replayed so a stage that finishes loading mid-drag still draws it.
+ */
+let latestCarry: CarriedBeastPose | null = null
+const carryListeners = new Set<(state: CarriedBeastPose | null) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.overlayCarryState, (_event, value) => {
+  if (value !== null && (typeof value !== 'object' || !value)) return
+  latestCarry = value as CarriedBeastPose | null
+  for (const listener of carryListeners) listener(latestCarry)
+})
+
+const carryResultListeners = new Set<(result: CarryDropResult) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.overlayCarryResult, (_event, value) => {
+  if (!value || typeof value !== 'object') return
+  const result = value as CarryDropResult
+  if (typeof result.key !== 'string') return
+  for (const listener of carryResultListeners) listener(result)
 })
 
 const api: PenOverlayApi = {
@@ -103,6 +154,14 @@ const api: PenOverlayApi = {
       pinnedArchiveListeners.delete(listener)
     }
   },
+  onArchiveDismiss(
+    listener: (notice: ArchiveCloseNotice) => void,
+  ): () => void {
+    archiveDismissListeners.add(listener)
+    return () => {
+      archiveDismissListeners.delete(listener)
+    }
+  },
   editArchive(request: ArchiveEditRequest): void {
     ipcRenderer.send(IPC_CHANNELS.overlayArchiveEdit, request)
   },
@@ -123,6 +182,34 @@ const api: PenOverlayApi = {
     if (latestDragPreview) listener(latestDragPreview)
     return () => {
       dragPreviewListeners.delete(listener)
+    }
+  },
+  carryBeast(beast: CarriedBeastPose | null): void {
+    ipcRenderer.send(IPC_CHANNELS.overlayCarry, beast)
+  },
+  dropBeast(drop: CarryDrop): void {
+    ipcRenderer.send(IPC_CHANNELS.overlayCarryDrop, drop)
+  },
+  onCarryState(
+    listener: (state: CarriedBeastPose | null) => void,
+  ): () => void {
+    carryListeners.add(listener)
+    listener(latestCarry)
+    return () => {
+      carryListeners.delete(listener)
+    }
+  },
+  onCarryResult(listener: (result: CarryDropResult) => void): () => void {
+    carryResultListeners.add(listener)
+    return () => {
+      carryResultListeners.delete(listener)
+    }
+  },
+  onStageInfo(listener: (info: OverlayStageInfo) => void): () => void {
+    stageInfoListeners.add(listener)
+    if (latestStageInfo) listener(latestStageInfo)
+    return () => {
+      stageInfoListeners.delete(listener)
     }
   },
 }
