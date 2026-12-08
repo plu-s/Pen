@@ -1,7 +1,7 @@
 {
   "name": "pen",
   "private": true,
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "Pen · 牛马圈 — 一片把待办关进牛马圈的拟物牧场",
   "author": "Pen",
   "type": "module",
