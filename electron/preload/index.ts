@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
-  readChecklistItems,
+  readAnimalArchivePatch,
   type AnimalArchive,
   type ArchiveCloseNotice,
   type ArchiveEditRequest,
@@ -15,7 +15,7 @@ import {
   type ReminderView,
   type SaveResult,
 } from '@shared/protocol'
-import { normalizeJournalSize, type RanchDocument } from '@shared/ranch'
+import type { RanchDocument } from '@shared/ranch'
 
 const bootstrap = ipcRenderer.sendSync(
   IPC_CHANNELS.bootstrap,
@@ -67,36 +67,8 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
   ) {
     return null
   }
-  const patch: ArchiveEditRequest['patch'] = {}
-  const source = value.patch
-  if ('title' in source) {
-    if (typeof source.title !== 'string') return null
-    patch.title = source.title
-  }
-  if ('items' in source) {
-    const items = readChecklistItems(source.items)
-    if (!items) return null
-    patch.items = items
-  }
-  if ('reminderAt' in source) {
-    if (
-      source.reminderAt !== null &&
-      (typeof source.reminderAt !== 'number' ||
-        !Number.isFinite(source.reminderAt))
-    ) {
-      return null
-    }
-    patch.reminderAt = source.reminderAt
-  }
-  if ('journalSize' in source) {
-    if (source.journalSize === null) {
-      patch.journalSize = null
-    } else {
-      const size = normalizeJournalSize(source.journalSize)
-      if (!size) return null
-      patch.journalSize = size
-    }
-  }
+  const patch = readAnimalArchivePatch(value.patch)
+  if (!patch) return null
   return { animalId, seq: value.seq, patch }
 }
 

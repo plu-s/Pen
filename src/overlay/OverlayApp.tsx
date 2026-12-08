@@ -85,6 +85,22 @@ interface BeastDrag {
 
 const LEAVE_MS = 180
 
+/**
+ * Elements that legitimately receive the pointer on a stage. The opacity
+ * panel is a sibling of the pinned paper, so it must opt in separately or a
+ * click meant for its slider would fall through to the desktop.
+ */
+const INTERACTIVE_SELECTOR =
+  '.reminder-art, .reminder-bubble, .journal, .journal-opacity-panel'
+
+/** The pinned paper under a hit-test target, if any. */
+function pinnedPaperIdAt(target: Element | null): string | null {
+  const paper = target?.closest<HTMLElement>('.journal-pinned-paper')
+  if (!paper) return null
+  const slot = paper.closest<HTMLElement>('[data-pinned-animal-id]')
+  return slot?.dataset.pinnedAnimalId ?? null
+}
+
 /* Grazing-herd chatter — the same cadence the pens use in the pasture, so a
    released herd talks now and then instead of wearing a standing label. */
 /** How long one grazing bubble stays up. */
@@ -209,6 +225,8 @@ interface PinnedPaperProps {
   y: number
   z: number
   viewport: StageViewport
+  /** True while the pointer is over this paper; hover always shows it opaque. */
+  hovered: boolean
   initialArchive: AnimalArchive | null
   onMoved: (animalId: string, x: number, y: number) => void
   onRaise: (animalId: string) => void
@@ -228,6 +246,7 @@ function PinnedPaper({
   y,
   z,
   viewport,
+  hovered,
   initialArchive,
   onMoved,
   onRaise,
@@ -332,13 +351,15 @@ function PinnedPaper({
   return (
     <div
       ref={slotRef}
-      className="journal-pinned-slot"
+      className={`journal-pinned-slot${hovered ? ' is-hovered' : ''}`}
       style={{ left, top, zIndex: z }}
+      data-pinned-animal-id={animalId}
       onPointerDownCapture={() => onRaise(animalId)}
     >
       <OverlayJournal
         animalId={animalId}
         pinned
+        hovered={hovered}
         initialArchive={initialArchive}
         onClose={onClose}
         onTogglePin={onTogglePin}
@@ -394,6 +415,12 @@ export function OverlayApp() {
   archiveOpenRef.current = archiveAnimalId !== null
   /** Pinned papers and their independent stage positions. */
   const [pinnedPapers, setPinnedPapers] = useState<PinnedPaperState[]>([])
+  /**
+   * The pinned paper the pointer is over. Hover is tracked from the same
+   * elementFromPoint pass that arms clicks: CSS :hover alone is not a reliable
+   * signal while the stage is click-through with forwarded mouse moves.
+   */
+  const [hoveredPinnedId, setHoveredPinnedId] = useState<string | null>(null)
   /**
    * Latest known archive data per animal. This is a ref, not state: papers
    * read it when they mount (so a mode switch can render its content on the
@@ -836,6 +863,9 @@ export function OverlayApp() {
     setPinnedPapers((previous) =>
       previous.filter((paper) => paper.animalId !== animalId),
     )
+    setHoveredPinnedId((current) =>
+      current === animalId ? null : current,
+    )
     window.penOverlay?.unpinArchive(animalId)
   }
 
@@ -903,17 +933,19 @@ export function OverlayApp() {
    * when a pinned paper appears or disappears under the pointer.
    */
   useEffect(() => {
-    if (archiveAnimalId !== null) return
+    if (archiveAnimalId !== null) {
+      setHoveredPinnedId(null)
+      return
+    }
     const point = lastPointerRef.current
     if (!point) return
     const target = document.elementFromPoint(point.x, point.y)
-    const next = Boolean(
-      target?.closest('.reminder-art, .reminder-bubble, .journal'),
-    )
+    const next = Boolean(target?.closest(INTERACTIVE_SELECTOR))
     // Always send: main may have restored click-through while moving focus
     // to another display's paper, so the local mirror can be stale here.
     interactiveRef.current = next
     window.penOverlay?.setInteractive(next)
+    setHoveredPinnedId(pinnedPaperIdAt(target))
     // The paper DOM must be gone before elementFromPoint can see what is
     // underneath; the pinned list covers appearing/disappearing papers.
   }, [archiveAnimalId, pinnedPapers])
@@ -1040,9 +1072,8 @@ export function OverlayApp() {
       drag.lastScreenX - window.screenX,
       drag.lastScreenY - window.screenY,
     )
-    setStageInteractive(
-      Boolean(target?.closest('.reminder-art, .reminder-bubble, .journal')),
-    )
+    setStageInteractive(Boolean(target?.closest(INTERACTIVE_SELECTOR)))
+    setHoveredPinnedId(pinnedPaperIdAt(target))
   }
 
   function settleBeastDrag(pointerId: number, cancelled: boolean) {
@@ -1619,6 +1650,7 @@ export function OverlayApp() {
         const previous = hoverKeyRef.current
         hoverKeyRef.current = null
         if (previous) scheduleHoverBubbleHide(previous)
+        setHoveredPinnedId(null)
         setInteractive(true)
         return
       }
@@ -1644,9 +1676,8 @@ export function OverlayApp() {
         settleBeastDrag(dragRef.current.pointerId, false)
       }
       const target = document.elementFromPoint(event.clientX, event.clientY)
-      setInteractive(
-        Boolean(target?.closest('.reminder-art, .reminder-bubble, .journal')),
-      )
+      setInteractive(Boolean(target?.closest(INTERACTIVE_SELECTOR)))
+      setHoveredPinnedId(pinnedPaperIdAt(target))
       // A released beast under the pointer quietly quotes one unfinished
       // row. Reminders keep their standing title bubble, so they are ignored
       // here.
@@ -1656,7 +1687,9 @@ export function OverlayApp() {
       const target = event.target
       paperGestureRef.current = Boolean(
         target instanceof Element &&
-          target.closest('.journal-pinned-paper'),
+          target.closest(
+            '.journal-pinned-paper, .journal-opacity-panel',
+          ),
       )
     }
     const onPaperPointerEnd = () => {
@@ -1670,6 +1703,7 @@ export function OverlayApp() {
       if (archiveOpenRef.current || dragRef.current) return
       paperGestureRef.current = false
       setInteractive(false)
+      setHoveredPinnedId(null)
       lastPointerRef.current = null
       const previous = hoverKeyRef.current
       hoverKeyRef.current = null
@@ -1834,6 +1868,7 @@ export function OverlayApp() {
                 y={paper.y}
                 z={paper.z}
                 viewport={viewport}
+                hovered={hoveredPinnedId === paper.animalId}
                 initialArchive={
                   archiveSnapshotsRef.current.get(paper.animalId) ?? null
                 }

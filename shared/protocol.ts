@@ -1,7 +1,10 @@
 import {
   ANIMAL_ITEM_TEXT_MAX,
   ANIMAL_ITEMS_MAX,
+  ANIMAL_TITLE_MAX,
   CHECKLIST_MAX_LEVEL,
+  normalizeJournalOpacity,
+  normalizeJournalSize,
   type AnimalKind,
   type ChecklistItem,
   type JournalSize,
@@ -194,6 +197,8 @@ export interface AnimalArchive {
   done: boolean
   /** This animal's own paper size, or null for the default minimum. */
   journalSize: JournalSize | null
+  /** Pinned-paper opacity, 0.2–1. The full-screen paper always stays opaque. */
+  journalOpacity: number
   /** A newly created animal whose title has not been committed yet. */
   draft: boolean
 }
@@ -204,6 +209,68 @@ export interface AnimalArchivePatch {
   items?: ChecklistItem[]
   reminderAt?: number | null
   journalSize?: JournalSize | null
+  journalOpacity?: number
+}
+
+/**
+ * Validate one archive edit patch from an untrusted renderer. Both the main
+ * process and the pasture preload sit on this trust boundary; they share this
+ * single whitelist so a new patch field can never be silently dropped by one
+ * of two duplicated validators. Returns null for a malformed patch or one
+ * that carries no recognised field.
+ */
+export function readAnimalArchivePatch(
+  value: unknown,
+): AnimalArchivePatch | null {
+  if (!isRecord(value)) return null
+  const patch: AnimalArchivePatch = {}
+  let any = false
+  if ('title' in value) {
+    if (typeof value.title !== 'string') return null
+    patch.title = value.title.slice(0, ANIMAL_TITLE_MAX)
+    any = true
+  }
+  if ('items' in value) {
+    const items = readChecklistItems(value.items)
+    if (!items) return null
+    patch.items = items
+    any = true
+  }
+  if ('reminderAt' in value) {
+    const at = value.reminderAt
+    if (
+      at !== null &&
+      (typeof at !== 'number' ||
+        !Number.isFinite(at) ||
+        at <= 0 ||
+        at > 253_402_300_799_000)
+    ) {
+      return null
+    }
+    patch.reminderAt = at === null ? null : Math.round(at)
+    any = true
+  }
+  if ('journalSize' in value) {
+    if (value.journalSize === null) {
+      patch.journalSize = null
+    } else {
+      const size = normalizeJournalSize(value.journalSize)
+      if (!size) return null
+      patch.journalSize = size
+    }
+    any = true
+  }
+  if ('journalOpacity' in value) {
+    if (
+      typeof value.journalOpacity !== 'number' ||
+      !Number.isFinite(value.journalOpacity)
+    ) {
+      return null
+    }
+    patch.journalOpacity = normalizeJournalOpacity(value.journalOpacity)
+    any = true
+  }
+  return any ? patch : null
 }
 
 /**

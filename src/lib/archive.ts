@@ -25,6 +25,7 @@ export function buildAnimalArchive(
     updatedAt: animal.updatedAt,
     done: isAnimalDone(animal),
     journalSize: animal.journalSize,
+    journalOpacity: animal.journalOpacity,
     draft,
   }
 }

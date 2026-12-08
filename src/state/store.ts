@@ -19,9 +19,11 @@ import {
   ANIMAL_SCALE_MAX,
   ANIMAL_SCALE_MIN,
   ANIMAL_TITLE_MAX,
+  JOURNAL_OPACITY_DEFAULT,
   animalScale,
   isAnimalDone,
   normalizeChecklistItems,
+  normalizeJournalOpacity,
   type Animal,
   type AnimalKind,
   type ChecklistItem,
@@ -89,6 +91,7 @@ export interface FieldStore {
       title?: string
       items?: ChecklistItem[]
       journalSize?: JournalSize | null
+      journalOpacity?: number
     },
   ) => void
   setAnimalReminder: (
@@ -377,6 +380,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           temper: 0,
           reminderAt: null,
           journalSize: null,
+          journalOpacity: JOURNAL_OPACITY_DEFAULT,
           seed: randomSeed(),
           createdAt: now,
           updatedAt: now,
@@ -444,6 +448,10 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                   }
                 : null
               : animal.journalSize,
+          journalOpacity:
+            patch.journalOpacity !== undefined
+              ? normalizeJournalOpacity(patch.journalOpacity)
+              : animal.journalOpacity,
           updatedAt: now,
         }
         const named =

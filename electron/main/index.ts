@@ -14,6 +14,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import {
   IPC_CHANNELS,
   OVERLAY_MAX_BEASTS,
+  readAnimalArchivePatch,
   readChecklistItems,
   type AnimalArchive,
   type AnimalArchivePatch,
@@ -37,6 +38,8 @@ import {
 import {
   ANIMAL_BUBBLE_ITEMS_MAX,
   ANIMAL_ITEM_TEXT_MAX,
+  JOURNAL_OPACITY_DEFAULT,
+  normalizeJournalOpacity,
   normalizeJournalSize,
   type RanchDocument,
 } from '@shared/ranch'
@@ -318,49 +321,6 @@ function readAnimalId(value: unknown): string | null {
   return item.animalId
 }
 
-function sanitizeArchivePatch(value: unknown): AnimalArchivePatch | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const source = value as Record<string, unknown>
-  const patch: AnimalArchivePatch = {}
-  let any = false
-  if ('title' in source) {
-    if (typeof source.title !== 'string') return null
-    patch.title = source.title.slice(0, 200)
-    any = true
-  }
-  if ('items' in source) {
-    const items = readChecklistItems(source.items)
-    if (!items) return null
-    patch.items = items
-    any = true
-  }
-  if ('reminderAt' in source) {
-    const at = source.reminderAt
-    if (
-      at !== null &&
-      (typeof at !== 'number' ||
-        !Number.isFinite(at) ||
-        at <= 0 ||
-        at > 253_402_300_799_000)
-    ) {
-      return null
-    }
-    patch.reminderAt = at === null ? null : Math.round(at)
-    any = true
-  }
-  if ('journalSize' in source) {
-    if (source.journalSize === null) {
-      patch.journalSize = null
-    } else {
-      const size = normalizeJournalSize(source.journalSize)
-      if (!size) return null
-      patch.journalSize = size
-    }
-    any = true
-  }
-  return any ? patch : null
-}
-
 function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
   if (!value || typeof value !== 'object') return null
   const item = value as Record<string, unknown>
@@ -408,6 +368,12 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
     raw.journalSize === undefined
       ? null
       : normalizeJournalSize(raw.journalSize)
+  // A paper archived by an older build has no opacity field; such papers are
+  // fully opaque, which is also the fresh default.
+  const journalOpacity =
+    raw.journalOpacity === undefined
+      ? JOURNAL_OPACITY_DEFAULT
+      : normalizeJournalOpacity(raw.journalOpacity)
   const archive: AnimalArchive = {
     animalId: raw.animalId,
     penId: raw.penId,
@@ -423,6 +389,7 @@ function sanitizeArchiveState(value: unknown): ArchiveStatePayload | null {
     updatedAt: raw.updatedAt,
     done: raw.done,
     journalSize,
+    journalOpacity,
     draft: raw.draft,
   }
   return { animalId: item.animalId, ackedSeq: item.ackedSeq, archive }
@@ -1542,7 +1509,7 @@ function readArchiveEdit(value: unknown): {
   ) {
     return null
   }
-  const patch = sanitizeArchivePatch(item.patch)
+  const patch = readAnimalArchivePatch(item.patch)
   return patch ? { animalId, seq: item.seq, patch } : null
 }
 

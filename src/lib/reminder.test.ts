@@ -20,6 +20,7 @@ function animal(id: string, reminderAt: number | null): Animal {
     temper: 0,
     reminderAt,
     journalSize: null,
+    journalOpacity: 1,
     seed: 1,
     createdAt: 1,
     updatedAt: 1,

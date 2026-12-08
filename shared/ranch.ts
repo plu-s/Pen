@@ -26,6 +26,12 @@ export interface Animal {
   reminderAt: number | null
   /** This animal's own archive paper size, or null for the default. */
   journalSize: JournalSize | null
+  /**
+   * Opacity of this animal's paper while pinned on the screen, 0.2–1. It
+   * belongs to the animal like its paper size; the full-screen archive stays
+   * opaque and hovering a pinned paper always shows it at 100%.
+   */
+  journalOpacity: number
   seed: number
   createdAt: number
   updatedAt: number
@@ -81,6 +87,15 @@ export const CHECKLIST_MAX_LEVEL = 2
     minima; the height floor keeps two checklist rows visible. */
 export const JOURNAL_MIN_WIDTH = 360
 export const JOURNAL_MIN_HEIGHT = 160
+/**
+ * A pinned paper may fade, but not below 20%: the user must still be able to
+ * see where it is without hovering. The slider and the stored value both use
+ * this floor, so an invisible paper can never be left behind on the desktop.
+ */
+export const JOURNAL_OPACITY_MIN = 0.2
+export const JOURNAL_OPACITY_MAX = 1
+export const JOURNAL_OPACITY_STEP = 0.05
+export const JOURNAL_OPACITY_DEFAULT = 1
 
 export const RANCH_SCHEMA_VERSION = 2 as const
 
@@ -219,6 +234,28 @@ export function normalizeChecklistItems(raw: unknown): ChecklistItem[] {
   return items
 }
 
+/**
+ * Forgiving load-time normalisation of a pinned paper's opacity. Missing or
+ * malformed values become the default (fully opaque); valid values are
+ * clamped to the usable range and snapped to the slider's 5% step so the
+ * stored value always maps cleanly back onto the control.
+ */
+export function normalizeJournalOpacity(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return JOURNAL_OPACITY_DEFAULT
+  }
+  const clamped = Math.min(
+    JOURNAL_OPACITY_MAX,
+    Math.max(JOURNAL_OPACITY_MIN, raw),
+  )
+  const snapped =
+    Math.round(clamped / JOURNAL_OPACITY_STEP) * JOURNAL_OPACITY_STEP
+  return Math.min(
+    JOURNAL_OPACITY_MAX,
+    Math.max(JOURNAL_OPACITY_MIN, Math.round(snapped * 100) / 100),
+  )
+}
+
 function normalizeAnimal(raw: unknown, index: number): Animal | null {
   if (!raw || typeof raw !== 'object') return null
   const source = raw as Record<string, unknown>
@@ -235,6 +272,7 @@ function normalizeAnimal(raw: unknown, index: number): Animal | null {
     temper: clamp(numeric(source.temper, 0), 0, 1),
     reminderAt: normalizeReminderAt(source.reminderAt),
     journalSize: normalizeJournalSize(source.journalSize),
+    journalOpacity: normalizeJournalOpacity(source.journalOpacity),
     seed: numeric(source.seed, fallbackSeed(index + 1)),
     createdAt,
     updatedAt: numeric(source.updatedAt, createdAt),

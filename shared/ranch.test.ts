@@ -9,6 +9,7 @@ import {
   emptyDocument,
   isAnimalDone,
   normalizeDocument,
+  normalizeJournalOpacity,
   unfinishedItemTexts,
   type Animal,
   type ChecklistItem,
@@ -33,6 +34,7 @@ function animalWith(items: ChecklistItem[]): Animal {
     temper: 0.2,
     reminderAt: null,
     journalSize: null,
+    journalOpacity: 1,
     seed: 7,
     createdAt: 1,
     updatedAt: 2,
@@ -177,6 +179,39 @@ describe('ranch document', () => {
       height: 666,
     })
     expect(result.document.pens[0].animals[1].journalSize).toBeNull()
+  })
+
+  it('keeps each animal’s pinned-paper opacity independently', () => {
+    const document = documentWithPen()
+    document.pens[0].animals[0].journalOpacity = 0.65
+    const raw = JSON.parse(JSON.stringify(document))
+    const second = JSON.parse(JSON.stringify(raw.pens[0].animals[0]))
+    second.id = 'animal-2'
+    second.journalOpacity = 0.33
+    raw.pens[0].animals.push(second)
+
+    const result = normalizeDocument(raw)
+    expect(result.document.pens[0].animals[0].journalOpacity).toBe(0.65)
+    // Values snap onto the slider's 5% step.
+    expect(result.document.pens[0].animals[1].journalOpacity).toBe(0.35)
+  })
+
+  it('defaults a missing opacity to fully opaque', () => {
+    const raw = JSON.parse(JSON.stringify(documentWithPen()))
+    delete raw.pens[0].animals[0].journalOpacity
+    const result = normalizeDocument(raw)
+    expect(result.document.pens[0].animals[0].journalOpacity).toBe(1)
+  })
+
+  it('normalises opacity bounds and malformed values', () => {
+    expect(normalizeJournalOpacity(undefined)).toBe(1)
+    expect(normalizeJournalOpacity(null)).toBe(1)
+    expect(normalizeJournalOpacity(Number.NaN)).toBe(1)
+    expect(normalizeJournalOpacity('0.5')).toBe(1)
+    expect(normalizeJournalOpacity(0.05)).toBe(0.2)
+    expect(normalizeJournalOpacity(0.33)).toBe(0.35)
+    expect(normalizeJournalOpacity(0.47)).toBe(0.45)
+    expect(normalizeJournalOpacity(3)).toBe(1)
   })
 
   it('normalises item ids, text, levels and hierarchy', () => {

@@ -1,7 +1,9 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -10,11 +12,16 @@ import {
   ANIMAL_TITLE_MAX,
   JOURNAL_MIN_HEIGHT,
   JOURNAL_MIN_WIDTH,
+  JOURNAL_OPACITY_DEFAULT,
+  JOURNAL_OPACITY_MAX,
+  JOURNAL_OPACITY_MIN,
+  JOURNAL_OPACITY_STEP,
 } from '@shared/ranch'
 import type { AnimalArchive, AnimalArchivePatch } from '@shared/protocol'
 import { clamp } from '../lib/random'
 import { formatWhen } from '../lib/time'
 import { useJournalReminder } from '../ui/useJournalReminder'
+import { OpacityIcon } from '../ui/OpacityIcon'
 import { PinIcon } from '../ui/PinIcon'
 import {
   ChecklistPaper,
@@ -34,6 +41,11 @@ interface OverlayJournalProps {
   animalId: string
   /** Pinned papers float over the desktop instead of capturing the screen. */
   pinned?: boolean
+  /**
+   * Pinned only: true while the pointer is over the paper. The title/toolbar
+   * row hides while the paper is idle and comes back on hover.
+   */
+  hovered?: boolean
   /** Data already known before mounting, so mode switches never flash. */
   initialArchive?: AnimalArchive | null
   /** Skip the modal entry animation: this paper was already on screen. */
@@ -66,6 +78,7 @@ const JOURNAL_STAGE_MARGIN = 56
 export function OverlayJournal({
   animalId,
   pinned = false,
+  hovered = false,
   initialArchive = null,
   restored = false,
   modalPosition = null,
@@ -76,6 +89,15 @@ export function OverlayJournal({
 }: OverlayJournalProps) {
   const [archive, setArchive] = useState<AnimalArchive | null>(initialArchive)
   const [missing, setMissing] = useState(false)
+  /** The pinned paper's opacity slider is an open paper tool. */
+  const [opacityOpen, setOpacityOpen] = useState(false)
+  /**
+   * The measured height of the title/toolbar row. The auto-hide animation
+   * needs an exact pixel height: an auto-height box does not collapse to 0
+   * through a CSS grid row, and a hardcoded height would clip a different
+   * font stack.
+   */
+  const [toolbarHeight, setToolbarHeight] = useState(0)
   /** Live size while the handle is dragged; the committed size is data. */
   const [dragSize, setDragSize] = useState<JournalSize | null>(null)
   const [viewport, setViewport] = useState(() => ({
@@ -92,6 +114,11 @@ export function OverlayJournal({
 
   const checklistRef = useRef<ChecklistPaperHandle>(null)
   const titleRef = useRef<HTMLInputElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const opacityButtonRef = useRef<HTMLButtonElement>(null)
+  const opacityPanelRef = useRef<HTMLDivElement>(null)
+  const opacitySliderRef = useRef<HTMLInputElement>(null)
+  const opacityPanelId = useId()
   const focusedOnceRef = useRef(false)
   /**
    * Ordering guard against the full-state echo. Every edit carries a rising
@@ -116,6 +143,23 @@ export function OverlayJournal({
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
+
+  const hasArchive = archive !== null
+
+  // Measure the toolbar row so the pinned auto-hide can animate to an exact
+  // zero height. The bar keeps its intrinsic height even while the slot clips
+  // it, so a measurement taken in the hidden state is valid too.
+  useEffect(() => {
+    if (!hasArchive) return
+    const bar = toolbarRef.current
+    if (!bar) return
+    const measure = () => setToolbarHeight(bar.offsetHeight)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [hasArchive])
 
   useEffect(() => {
     const api = window.penOverlay
@@ -173,6 +217,40 @@ export function OverlayJournal({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [pinned, onClose])
+
+  // The opacity popover is a transient pinned-paper tool: Escape closes it
+  // (pinned papers otherwise ignore Escape), a click elsewhere dismisses it,
+  // and opening focuses the slider so the keyboard can adjust it right away.
+  useEffect(() => {
+    if (!pinned || !opacityOpen) return
+    const focusTimer = window.setTimeout(() => {
+      opacitySliderRef.current?.focus()
+    }, 0)
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (opacityPanelRef.current?.contains(target)) return
+      if (opacityButtonRef.current?.contains(target)) return
+      setOpacityOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      // A full-screen paper sits above pinned papers and owns Escape; the
+      // panel may still be open behind its backdrop.
+      if (document.querySelector('.journal-screen')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpacityOpen(false)
+      opacityButtonRef.current?.focus()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.clearTimeout(focusTimer)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [pinned, opacityOpen])
 
   // Losing window focus means the user went elsewhere (another display, the
   // taskbar, or a keyboard app switch); dismiss a modal like Escape. A
@@ -249,6 +327,9 @@ export function OverlayJournal({
     // inflate the size on every adjustment.
     const startWidth = journal.offsetWidth
     const startHeight = journal.offsetHeight
+    // A translucent paper must stay readable while the handle is dragged;
+    // the pointer may leave the paper before the button comes up.
+    journal.classList.add('is-resizing')
     let latest: JournalSize | null = null
     const onMove = (moveEvent: PointerEvent) => {
       latest = clampJournalSize({
@@ -261,6 +342,8 @@ export function OverlayJournal({
       handle.removeEventListener('pointermove', onMove)
       handle.removeEventListener('pointerup', onUp)
       handle.removeEventListener('pointercancel', onUp)
+      handle.removeEventListener('lostpointercapture', onUp)
+      journal.classList.remove('is-resizing')
       if (latest) commitJournalSize(latest)
       setDragSize(null)
     }
@@ -268,6 +351,7 @@ export function OverlayJournal({
     handle.addEventListener('pointermove', onMove)
     handle.addEventListener('pointerup', onUp)
     handle.addEventListener('pointercancel', onUp)
+    handle.addEventListener('lostpointercapture', onUp)
   }
 
   const resetJournalSize = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -366,58 +450,153 @@ export function OverlayJournal({
     </button>
   )
 
+  const journalOpacity =
+    archive?.journalOpacity ?? JOURNAL_OPACITY_DEFAULT
+  const opacityPercent = Math.round(journalOpacity * 100)
+  const opacityMinPercent = Math.round(JOURNAL_OPACITY_MIN * 100)
+  const opacityMaxPercent = Math.round(JOURNAL_OPACITY_MAX * 100)
+  const opacityStepPercent = Math.round(JOURNAL_OPACITY_STEP * 100)
+  const opacitySliderId = `${opacityPanelId}-range`
+
+  const applyOpacityPercent = (percent: number) => {
+    applyPatch({
+      journalOpacity:
+        clamp(percent, opacityMinPercent, opacityMaxPercent) / 100,
+    })
+  }
+
+  // The opacity tool lives beside the pin. It only exists on a pinned paper:
+  // the full-screen archive always stays opaque.
+  const opacityButton = pinned && archive && (
+    <button
+      ref={opacityButtonRef}
+      type="button"
+      className={`journal-pin journal-opacity-toggle${
+        opacityOpen ? ' is-open' : ''
+      }`}
+      title="调整透明度"
+      aria-label="调整档案透明度"
+      aria-expanded={opacityOpen}
+      aria-controls={opacityPanelId}
+      onClick={(event) => {
+        event.stopPropagation()
+        setOpacityOpen((open) => !open)
+      }}
+    >
+      <OpacityIcon />
+    </button>
+  )
+
+  // The panel is rendered next to the paper, not inside it: the paper's
+  // opacity never dims its own controls, and moving the pointer onto the
+  // panel takes it off the paper so the chosen opacity previews live.
+  const opacityPanel = pinned && archive && opacityOpen && (
+    <div
+      id={opacityPanelId}
+      ref={opacityPanelRef}
+      className="journal-opacity-panel"
+      role="group"
+      aria-label="调整档案透明度"
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      <div className="journal-opacity-head">
+        <span>透明度</span>
+        <output htmlFor={opacitySliderId}>{opacityPercent}%</output>
+      </div>
+      <input
+        id={opacitySliderId}
+        ref={opacitySliderRef}
+        className="journal-opacity-range"
+        type="range"
+        min={opacityMinPercent}
+        max={opacityMaxPercent}
+        step={opacityStepPercent}
+        value={opacityPercent}
+        aria-label="档案透明度"
+        aria-valuetext={`${opacityPercent}%`}
+        onChange={(event) => {
+          const percent = Number(event.target.value)
+          if (!Number.isFinite(percent)) return
+          applyOpacityPercent(percent)
+        }}
+      />
+    </div>
+  )
+
+  // The CSS variable, not an inline opacity, so hover can always override it.
+  const pinnedPaperStyle = archive
+    ? ({
+        ...(sizeStyle ?? {}),
+        '--journal-opacity': String(journalOpacity),
+      } as CSSProperties)
+    : undefined
+
   const paperClass = `journal${archive ? '' : ' journal-screen-notice'}${
     pinned ? ' journal-pinned-paper' : ''
+  }${
+    pinned && !hovered && !opacityOpen ? ' is-toolbar-hidden' : ''
   }${restored && !pinned ? ' is-restored' : ''}`
 
   const paper = (
     <>
       {archive ? (
         <>
-          <div className="journal-bar">
-            <input
-              ref={titleRef}
-              className="journal-title"
-              title={[
-                archive.penName,
-                archive.done ? '已吃饱' : '在干活',
-                `记录于 ${formatWhen(archive.createdAt)}`,
-                `更新于 ${formatWhen(archive.updatedAt)}`,
-              ].join('\n')}
-              value={archive.title}
-              placeholder="这头牛马叫什么？"
-              maxLength={ANIMAL_TITLE_MAX}
-              spellCheck={false}
-              onChange={(event) =>
-                applyPatch({ title: event.target.value })
-              }
-              onBlur={() => {
-                const trimmed = archive.title.trim()
-                if (trimmed !== archive.title) {
-                  applyPatch({ title: trimmed })
+          <div
+            className="journal-bar-slot"
+            style={
+              toolbarHeight > 0
+                ? ({
+                    '--journal-bar-height': `${toolbarHeight}px`,
+                  } as CSSProperties)
+                : undefined
+            }
+          >
+            <div ref={toolbarRef} className="journal-bar">
+              <input
+                ref={titleRef}
+                className="journal-title"
+                title={[
+                  archive.penName,
+                  archive.done ? '已吃饱' : '在干活',
+                  `记录于 ${formatWhen(archive.createdAt)}`,
+                  `更新于 ${formatWhen(archive.updatedAt)}`,
+                ].join('\n')}
+                value={archive.title}
+                placeholder="这头牛马叫什么？"
+                maxLength={ANIMAL_TITLE_MAX}
+                spellCheck={false}
+                onChange={(event) =>
+                  applyPatch({ title: event.target.value })
                 }
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key === 'Enter' &&
-                  !event.nativeEvent.isComposing &&
-                  !event.ctrlKey &&
-                  !event.metaKey
-                ) {
-                  event.preventDefault()
-                  checklistRef.current?.focusLast()
-                }
-              }}
-            />
-            {reminder.button}
-            {pinButton}
-            <button
-              className="journal-close"
-              aria-label="合上档案"
-              onClick={onClose}
-            >
-              ×
-            </button>
+                onBlur={() => {
+                  const trimmed = archive.title.trim()
+                  if (trimmed !== archive.title) {
+                    applyPatch({ title: trimmed })
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'Enter' &&
+                    !event.nativeEvent.isComposing &&
+                    !event.ctrlKey &&
+                    !event.metaKey
+                  ) {
+                    event.preventDefault()
+                    checklistRef.current?.focusLast()
+                  }
+                }}
+              />
+              {reminder.button}
+              {pinButton}
+              {opacityButton}
+              <button
+                className="journal-close"
+                aria-label="合上档案"
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </div>
           </div>
 
           {reminder.row}
@@ -469,18 +648,21 @@ export function OverlayJournal({
 
   if (pinned) {
     return (
-      <div
-        className={paperClass}
-        role="dialog"
-        aria-label={
-          archive ? `${archive.title || '无题'} 的档案` : '档案'
-        }
-        aria-keyshortcuts="Control+Enter Meta+Enter"
-        style={archive ? sizeStyle : undefined}
-        {...(dragProps ?? {})}
-      >
-        {paper}
-      </div>
+      <>
+        <div
+          className={paperClass}
+          role="dialog"
+          aria-label={
+            archive ? `${archive.title || '无题'} 的档案` : '档案'
+          }
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          style={pinnedPaperStyle}
+          {...(dragProps ?? {})}
+        >
+          {paper}
+        </div>
+        {opacityPanel}
+      </>
     )
   }
 

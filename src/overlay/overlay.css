@@ -79,6 +79,62 @@ body {
   font-size: 14px;
 }
 
+/* The toolbar wrapper lets a pinned paper's title row collapse smoothly when
+   the pointer leaves. Its height is measured at runtime (`--journal-bar-height`)
+   so the animation reaches an exact 0; a `0fr` grid row keeps its content's
+   auto height and would leave the bar's invisible box behind. The on-screen
+   modal uses the same wrapper but is never hidden. */
+.journal-bar-slot {
+  flex: none;
+  overflow: hidden;
+  height: var(--journal-bar-height, auto);
+  opacity: 1;
+  transition: height 170ms ease, opacity 140ms ease;
+}
+
+.journal-bar-slot > .journal-bar {
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  /* The row's old bottom margin moves inside the clipped area so collapsing
+     also reclaims the gap. */
+  padding-bottom: 8px;
+}
+
+/* Idle pinned papers tuck the title/toolbar row away; hovering, keyboard
+   focus inside the row, or an active drag/resize brings it back. The row
+   stays in the DOM while hidden so Tab can still reach its controls. */
+.journal-pinned-paper.is-toolbar-hidden .journal-bar-slot {
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: height 170ms ease, opacity 120ms ease;
+}
+
+.journal-pinned-paper.is-toolbar-hidden {
+  --paper-top-gap: 5px;
+  --paper-hem-inset: 4px;
+}
+
+.journal-pinned-slot.is-hovered .journal-pinned-paper,
+.journal-pinned-paper:hover,
+.journal-pinned-paper:has(.journal-bar-slot:focus-within),
+.journal-pinned-slot.is-moving .journal-pinned-paper,
+.journal-pinned-paper.is-resizing {
+  --paper-top-gap: 22px;
+  --paper-hem-inset: 7px;
+}
+
+.journal-pinned-slot.is-hovered .journal-pinned-paper .journal-bar-slot,
+.journal-pinned-paper:hover .journal-bar-slot,
+.journal-pinned-paper .journal-bar-slot:focus-within,
+.journal-pinned-slot.is-moving .journal-pinned-paper .journal-bar-slot,
+.journal-pinned-paper.is-resizing .journal-bar-slot {
+  height: var(--journal-bar-height, auto);
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* ---------- Pinned archives ---------- */
 
 /* Papers the user pinned down outlive the herd. Each one is an independent
@@ -116,6 +172,186 @@ body {
   pointer-events: auto;
 }
 
+/* A pinned paper floats among desktop content, so its page gutters are
+   tighter than the centered modal's. The top gutter follows the toolbar:
+   the title row keeps its original breathing room while visible, and the
+   hidden paper keeps only a 5px lip. */
+.journal-pinned-paper {
+  --paper-top-gap: 22px;
+  --paper-hem-inset: 7px;
+  padding-top: var(--paper-top-gap);
+  padding-bottom: 10px;
+}
+
+/* Keep the stitched hem inside the current top gutter instead of letting it
+   draw across the first toolbar line or the first checklist row. */
+.journal-pinned-paper::before {
+  inset: var(--paper-hem-inset, 7px);
+  transition: inset 170ms ease;
+}
+
+.journal-pinned-paper .journal-checklist {
+  padding-top: 4px;
+  padding-bottom: 8px;
+}
+
+/* A pinned paper fades to its saved opacity while idle. Hover always wins:
+   reading or editing a paper never fights its transparency. The opacity lives
+   in a custom property so the hover rule can override it without !important. */
+.journal-pinned-paper {
+  opacity: var(--journal-opacity, 1);
+  transition: opacity 180ms ease, padding-top 170ms ease;
+}
+
+.journal-pinned-slot.is-hovered .journal-pinned-paper,
+.journal-pinned-paper:hover,
+.journal-pinned-paper:focus-within,
+.journal-pinned-slot.is-moving .journal-pinned-paper,
+.journal-pinned-paper.is-resizing {
+  opacity: 1;
+  transition-duration: 80ms;
+}
+
+/* ---------- Pinned-paper opacity tool ---------- */
+
+/* The half-lit disc in the paper's toolbar. It reuses the pin button's
+   circular chrome; only the filled half differs from the pin's stroke icon. */
+.journal-opacity-toggle .opacity-half {
+  fill: currentColor;
+  stroke: none;
+}
+
+.journal-opacity-toggle.is-open {
+  background: rgba(120, 96, 58, 0.1);
+  color: #46351f;
+}
+
+/* A transient paper tool rendered beside the faded paper, never inside it:
+   the control stays crisp while the paper previews its idle opacity. Moving
+   the pointer here takes it off the paper, which is what produces the live
+   preview. */
+.journal-opacity-panel {
+  position: absolute;
+  top: 52px;
+  right: 8px;
+  z-index: 4;
+  width: 228px;
+  padding: 10px 12px 9px;
+  border: 1px solid #cbb58a;
+  border-radius: 4px;
+  background-color: #f8efdb;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(116, 92, 56, 0.035) 0px,
+      rgba(116, 92, 56, 0.035) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(
+      170deg,
+      rgba(255, 251, 240, 0.98),
+      rgba(238, 224, 196, 0.96)
+    );
+  color: #4a3822;
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 16px 34px rgba(30, 24, 12, 0.3),
+    0 2px 6px rgba(40, 30, 16, 0.16);
+  pointer-events: auto;
+  cursor: default;
+  transform: rotate(0.35deg);
+  animation: journal-opacity-in 120ms ease-out both;
+}
+
+@keyframes journal-opacity-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) rotate(0.35deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) rotate(0.35deg);
+  }
+}
+
+.journal-opacity-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.journal-opacity-head span {
+  font-family: var(--hand);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #3a2d1b;
+}
+
+.journal-opacity-head output {
+  color: #8a5a2c;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.journal-opacity-range {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 18px;
+  margin: 6px 0 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.journal-opacity-range:focus {
+  outline: none;
+}
+
+.journal-opacity-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(120, 96, 58, 0.22),
+    rgba(178, 58, 43, 0.5)
+  );
+}
+
+.journal-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 1px solid #8e3f2a;
+  border-radius: 50%;
+  background: #b4573c;
+  box-shadow: 0 1px 3px rgba(40, 30, 16, 0.28);
+}
+
+.journal-opacity-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(120, 96, 58, 0.22),
+    rgba(178, 58, 43, 0.5)
+  );
+}
+
+.journal-opacity-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #8e3f2a;
+  border-radius: 50%;
+  background: #b4573c;
+  box-shadow: 0 1px 3px rgba(40, 30, 16, 0.28);
+}
+
 /* The paper's existing top margin is its header handle. This invisible
    overlay does not change layout; it only supplies the grab cursor (and the
    same area keeps working through the root pointer handlers). */
@@ -125,7 +361,8 @@ body {
   top: 0;
   left: 0;
   right: 0;
-  height: 22px;
+  height: var(--paper-top-gap, 22px);
+  transition: height 170ms ease;
   cursor: grab;
 }
 
