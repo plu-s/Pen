@@ -227,6 +227,8 @@ interface PinnedPaperProps {
   viewport: StageViewport
   /** True while the pointer is over this paper; hover always shows it opaque. */
   hovered: boolean
+  /** True while Ctrl pass-through has the pointer over this paper. */
+  controlPreview: boolean
   initialArchive: AnimalArchive | null
   onMoved: (animalId: string, x: number, y: number) => void
   onRaise: (animalId: string) => void
@@ -247,6 +249,7 @@ function PinnedPaper({
   z,
   viewport,
   hovered,
+  controlPreview,
   initialArchive,
   onMoved,
   onRaise,
@@ -354,7 +357,9 @@ function PinnedPaper({
   return (
     <div
       ref={slotRef}
-      className={`journal-pinned-slot${hovered ? ' is-hovered' : ''}`}
+      className={`journal-pinned-slot${hovered ? ' is-hovered' : ''}${
+        controlPreview ? ' is-control-preview' : ''
+      }`}
       style={{ left, top, zIndex: z }}
       data-pinned-animal-id={animalId}
       onPointerDownCapture={() => onRaise(animalId)}
@@ -436,6 +441,13 @@ export function OverlayApp() {
    * signal while the stage is click-through with forwarded mouse moves.
    */
   const [hoveredPinnedId, setHoveredPinnedId] = useState<string | null>(null)
+  /**
+   * The pinned paper under the pointer while Ctrl yields the stage's input.
+   * Normal hover is suppressed in that mode so the title band stays tucked,
+   * but the paper fades to the minimum opacity so the user can see what the
+   * pass-through click is about to reach.
+   */
+  const [controlPreviewId, setControlPreviewId] = useState<string | null>(null)
   /**
    * Latest known archive data per animal. This is a ref, not state: papers
    * read it when they mount (so a mode switch can render its content on the
@@ -619,11 +631,19 @@ export function OverlayApp() {
     )
     if (active) {
       setHoveredPinnedId(null)
+      // Ctrl may be pressed while the pointer already rests on a paper, so
+      // preview from the last known position instead of waiting for a move.
+      const point = lastPointerRef.current
+      const target = point
+        ? document.elementFromPoint(point.x, point.y)
+        : null
+      setControlPreviewId(pinnedPaperIdAt(target))
       const hovering = hoverKeyRef.current
       hoverKeyRef.current = null
       if (hovering) scheduleHoverBubbleHide(hovering)
       return
     }
+    setControlPreviewId(null)
     // Ctrl was released (or a gesture ended): show the paper under the last
     // known pointer again without waiting for a fresh move.
     if (wasActive) {
@@ -966,6 +986,9 @@ export function OverlayApp() {
     setHoveredPinnedId((current) =>
       current === animalId ? null : current,
     )
+    setControlPreviewId((current) =>
+      current === animalId ? null : current,
+    )
     window.penOverlay?.unpinArchive(animalId)
   }
 
@@ -1035,6 +1058,7 @@ export function OverlayApp() {
   useEffect(() => {
     if (archiveAnimalId !== null) {
       setHoveredPinnedId(null)
+      setControlPreviewId(null)
       return
     }
     const point = lastPointerRef.current
@@ -1045,9 +1069,9 @@ export function OverlayApp() {
     // to another display's paper, so the local mirror can be stale here.
     interactiveRef.current = next
     window.penOverlay?.setInteractive(next)
-    setHoveredPinnedId(
-      controlThroughRef.current ? null : pinnedPaperIdAt(target),
-    )
+    const pinnedId = pinnedPaperIdAt(target)
+    setHoveredPinnedId(controlThroughRef.current ? null : pinnedId)
+    setControlPreviewId(controlThroughRef.current ? pinnedId : null)
     // The paper DOM must be gone before elementFromPoint can see what is
     // underneath; the pinned list covers appearing/disappearing papers.
   }, [archiveAnimalId, pinnedPapers])
@@ -1177,9 +1201,9 @@ export function OverlayApp() {
       drag.lastScreenY - window.screenY,
     )
     setStageInteractive(Boolean(target?.closest(INTERACTIVE_SELECTOR)))
-    setHoveredPinnedId(
-      controlThroughRef.current ? null : pinnedPaperIdAt(target),
-    )
+    const pinnedId = pinnedPaperIdAt(target)
+    setHoveredPinnedId(controlThroughRef.current ? null : pinnedId)
+    setControlPreviewId(controlThroughRef.current ? pinnedId : null)
   }
 
   function settleBeastDrag(pointerId: number, cancelled: boolean) {
@@ -1766,6 +1790,7 @@ export function OverlayApp() {
         hoverKeyRef.current = null
         if (previous) scheduleHoverBubbleHide(previous)
         setHoveredPinnedId(null)
+        setControlPreviewId(null)
         setInteractive(true)
         return
       }
@@ -1795,9 +1820,11 @@ export function OverlayApp() {
       setInteractive(Boolean(target?.closest(INTERACTIVE_SELECTOR)))
       // While Ctrl yields the pointer the paper must stay in its idle look;
       // main may also re-arm after Ctrl is released, so keep the mirror fed.
-      setHoveredPinnedId(
-        controlThroughRef.current ? null : pinnedPaperIdAt(target),
-      )
+      // The pass-through preview still fades the paper under the pointer so
+      // the user can see the window the click will reach.
+      const pinnedId = pinnedPaperIdAt(target)
+      setHoveredPinnedId(controlThroughRef.current ? null : pinnedId)
+      setControlPreviewId(controlThroughRef.current ? pinnedId : null)
       // A released beast under the pointer quietly quotes one unfinished
       // row. Reminders keep their standing title bubble, so they are ignored
       // here.
@@ -1836,6 +1863,7 @@ export function OverlayApp() {
       refreshControl()
       setInteractive(false)
       setHoveredPinnedId(null)
+      setControlPreviewId(null)
       lastPointerRef.current = null
       const previous = hoverKeyRef.current
       hoverKeyRef.current = null
@@ -2009,6 +2037,7 @@ export function OverlayApp() {
                 z={paper.z}
                 viewport={viewport}
                 hovered={hoveredPinnedId === paper.animalId}
+                controlPreview={controlPreviewId === paper.animalId}
                 initialArchive={
                   archiveSnapshotsRef.current.get(paper.animalId) ?? null
                 }

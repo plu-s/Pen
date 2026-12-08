@@ -547,3 +547,15 @@ html.is-control-through
   opacity: 1;
   pointer-events: auto;
 }
+
+/* Ctrl yields the pointer, but a paper that is not transparent enough still
+   hides the window the click is about to reach. While the pointer is over a
+   paper in that mode, fade it to the minimum saved opacity. A paper being
+   edited keeps its opaque, legible state exactly like the tuck rules above. */
+html.is-control-through
+  .journal-pinned-layer
+  .journal-pinned-slot.is-control-preview
+  .journal-pinned-paper:not(:focus-within) {
+  opacity: 0.2;
+  transition: opacity 120ms ease;
+}
