@@ -22,14 +22,16 @@ let master: GainNode | null = null
 let noise: AudioBuffer | null = null
 let ambience: AmbienceBed | null = null
 /**
- * `document.hidden` is also true during the brief period before the window is
- * first shown. A reminder due at launch must still be able to ring, so only a
- * hide after the window has been visible counts as "minimised".
+ * The main process reports the real window state. `document.hidden` cannot be
+ * trusted here: `backgroundThrottling: false` (needed to keep the reminder
+ * clock accurate while minimised) pins the Page Visibility API to "visible".
+ * The initial value counts as visible so a reminder due at launch can still
+ * ring before the window's first window event arrives.
  */
-let shownOnce = typeof document !== 'undefined' && !document.hidden
+let windowVisible = true
 
 function quietWhileHidden(): boolean {
-  return document.hidden && shownOnce
+  return !windowVisible
 }
 
 interface AmbienceBed {
@@ -185,7 +187,7 @@ function scheduleBird(): void {
   if (!ambience) return
   const delay = 9000 + Math.random() * 15000
   ambience.birdTimer = window.setTimeout(() => {
-    if (!ambience || !ctx || !soundOn() || document.hidden) return
+    if (!ambience || !ctx || !soundOn() || !windowVisible) return
     birdChirp(ctx, ctx.currentTime + 0.02)
     scheduleBird()
   }, delay)
@@ -193,7 +195,7 @@ function scheduleBird(): void {
 
 /** A soft wind bed, plus far-off birds. */
 function startAmbience(ac: AudioContext): void {
-  if (ambience || !master || !noise || document.hidden) return
+  if (ambience || !master || !noise || !windowVisible) return
   const t = ac.currentTime
   const sources: AudioScheduledSourceNode[] = []
   const lfos: OscillatorNode[] = []
@@ -284,10 +286,10 @@ function stopAmbience(): void {
 }
 
 /**
- * The window became hidden (minimised, or otherwise not visible). Stop the
- * ambience and tear the audio graph down: a cue or reminder melody scheduled
- * a moment earlier must not keep playing while the app is minimised. The next
- * visible frame builds a fresh context lazily.
+ * The main process reported that the window is no longer visible
+ * (minimised, or hidden). Stop the ambience and tear the audio graph down: a
+ * cue or reminder melody scheduled a moment earlier must not keep playing
+ * while the app is minimised. Restoring the window builds a fresh context.
  */
 function silenceForHidden(): void {
   stopAmbience()
@@ -769,12 +771,18 @@ if (typeof window !== 'undefined') {
     passive: true,
   })
   window.addEventListener('keydown', unlock, { capture: true })
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      if (shownOnce) silenceForHidden()
+  // The main process owns the real window visibility: `backgroundThrottling:
+  // false` also freezes the Page Visibility API, so `visibilitychange` never
+  // fires when the pasture is minimised. Only the pasture's own voices stop
+  // here; the screen stages keep their independent output and follow the mute
+  // switch alone.
+  desktopApi?.onWindowVisibility((visible) => {
+    if (visible === windowVisible) return
+    windowVisible = visible
+    if (!visible) {
+      silenceForHidden()
       return
     }
-    shownOnce = true
     if (!soundOn() || !unlocked) return
     const ac = ensureContext()
     if (ac) startAmbience(ac)

@@ -1584,6 +1584,19 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
+  // `backgroundThrottling: false` keeps the reminder clock accurate while the
+  // window is minimised, but it also pins the renderer's Page Visibility state
+  // to "visible". Report the real window state from here so the pasture can
+  // silence its own audio without relying on `document.hidden`; the screen
+  // stages intentionally stay audible.
+  const sendWindowVisibility = (visible: boolean) => {
+    sendToMain(IPC_CHANNELS.windowVisibility, visible)
+  }
+  mainWindow.on('minimize', () => sendWindowVisibility(false))
+  mainWindow.on('hide', () => sendWindowVisibility(false))
+  mainWindow.on('restore', () => sendWindowVisibility(true))
+  mainWindow.on('show', () => sendWindowVisibility(true))
+
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()

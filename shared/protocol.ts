@@ -73,6 +73,12 @@ export const IPC_CHANNELS = {
   soundState: 'pen:sound-state',
   /** Main process → overlay renderer: obey this mute switch. */
   overlaySoundState: 'pen:overlay-sound-state',
+  /**
+   * Main process → pasture renderer: the window became visible or was
+   * minimised/hidden. The Page Visibility API cannot be used for this while
+   * background throttling is disabled, so the window events are authoritative.
+   */
+  windowVisibility: 'pen:window-visibility',
 } as const
 
 export interface BootstrapPayload {
@@ -426,6 +432,12 @@ export interface PenDesktopApi {
   setDragPreview(update: DragPreviewUpdate): void
   /** Keep the screen stages in sync with the pasture's mute switch. */
   setSoundEnabled(enabled: boolean): void
+  /**
+   * Listen for the pasture window becoming visible or minimised/hidden. The
+   * pasture's own voices stop while it is not visible; the screen stages are
+   * independent and keep obeying only the mute switch.
+   */
+  onWindowVisibility(listener: (visible: boolean) => void): () => void
 }
 
 /** The minimal bridge exposed to the transparent overlay renderer. */

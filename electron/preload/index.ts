@@ -72,6 +72,20 @@ function readEditRequest(value: unknown): ArchiveEditRequest | null {
   return { animalId, seq: value.seq, patch }
 }
 
+/**
+ * The real visibility of the pasture window, reported by the main process.
+ * `null` means the first window event has not arrived yet; the renderer
+ * treats that as visible so a reminder due at launch can still ring.
+ */
+let latestWindowVisible: boolean | null = null
+const windowVisibilityListeners = new Set<(visible: boolean) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.windowVisibility, (_event, value) => {
+  if (typeof value !== 'boolean') return
+  latestWindowVisible = value
+  for (const listener of windowVisibilityListeners) listener(value)
+})
+
 const api: PenDesktopApi = {
   bootstrap,
   platform:
@@ -157,6 +171,15 @@ const api: PenDesktopApi = {
   },
   setSoundEnabled(enabled: boolean): void {
     ipcRenderer.send(IPC_CHANNELS.soundState, enabled)
+  },
+  onWindowVisibility(listener: (visible: boolean) => void): () => void {
+    windowVisibilityListeners.add(listener)
+    // Deliver the buffered state even if the window event landed before the
+    // renderer subscribed. `null` deliberately stays silent.
+    if (latestWindowVisible !== null) listener(latestWindowVisible)
+    return () => {
+      windowVisibilityListeners.delete(listener)
+    }
   },
 }
 
