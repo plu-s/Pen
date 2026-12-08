@@ -4,11 +4,7 @@ import { bootstrap } from '../state/boot'
 import { getSettings } from '../state/settings'
 import { useFieldStore } from '../state/store'
 import { dismissUpdateNotice } from '../state/updateNotice'
-import {
-  UPDATE_NOTICE_BASELINE,
-  updateReleasesFor,
-  type UpdateRelease,
-} from './updateContent'
+import { updateReleasesFor, type UpdateRelease } from './updateContent'
 
 /**
  * A one-time version-difference reminder. It is not part of onboarding: it
@@ -63,10 +59,6 @@ export function UpdateNotice() {
                 ×
               </button>
             </header>
-
-            <p className="update-intro">
-              从 v{UPDATE_NOTICE_BASELINE} 之后累积的版本变化。已确认过的版本不会重复列出，每个版本第一次启动时显示一次。
-            </p>
 
             <div className="update-body">
               {releases.map((release) => (

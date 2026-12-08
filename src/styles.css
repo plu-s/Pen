@@ -3036,18 +3036,6 @@ textarea {
   letter-spacing: 0.05em;
 }
 
-.update-intro {
-  flex: none;
-  margin: 0 0 14px;
-  padding: 9px 12px;
-  border: 1px dashed rgba(118, 96, 60, 0.28);
-  border-radius: 4px;
-  background: rgba(255, 250, 238, 0.46);
-  font-size: 12px;
-  line-height: 1.6;
-  color: #6b573a;
-}
-
 .update-body {
   flex: 1 1 auto;
   min-height: 0;
