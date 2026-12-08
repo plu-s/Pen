@@ -16,15 +16,15 @@ describe('version comparison', () => {
 
 describe('version-difference releases', () => {
   it('lists every release after the 3.1.0 baseline for unmarked data', () => {
-    expect(updateReleasesFor('3.3.0', null).map((release) => release.version))
-      .toEqual(['3.3.0', '3.2.0'])
+    expect(updateReleasesFor('3.4.0', null).map((release) => release.version))
+      .toEqual(['3.4.0', '3.3.0', '3.2.0'])
   })
 
   it('only lists releases newer than the acknowledged version', () => {
     expect(
-      updateReleasesFor('3.3.0', '3.2.0').map((release) => release.version),
-    ).toEqual(['3.3.0'])
-    expect(updateReleasesFor('3.3.0', '3.3.0')).toEqual([])
+      updateReleasesFor('3.4.0', '3.3.0').map((release) => release.version),
+    ).toEqual(['3.4.0'])
+    expect(updateReleasesFor('3.4.0', '3.4.0')).toEqual([])
   })
 
   it('never lists pre-baseline or future releases', () => {
@@ -34,13 +34,13 @@ describe('version-difference releases', () => {
     ).toEqual(['3.2.0'])
     expect(
       updateReleasesFor('4.0.0', null).map((release) => release.version),
-    ).toEqual(['3.3.0', '3.2.0'])
+    ).toEqual(['3.4.0', '3.3.0', '3.2.0'])
   })
 
   it('falls back to the baseline for markers older than it', () => {
     expect(
-      updateReleasesFor('3.3.0', '3.0.0').map((release) => release.version),
-    ).toEqual(['3.3.0', '3.2.0'])
+      updateReleasesFor('3.4.0', '3.0.0').map((release) => release.version),
+    ).toEqual(['3.4.0', '3.3.0', '3.2.0'])
   })
 
   it('uses 3.1.0 as the documented baseline', () => {

@@ -79,50 +79,66 @@ body {
   font-size: 14px;
 }
 
-/* The toolbar wrapper lets a pinned paper's title row collapse smoothly when
-   the pointer leaves. Its height is measured at runtime (`--journal-bar-height`)
-   so the animation reaches an exact 0; a `0fr` grid row keeps its content's
-   auto height and would leave the bar's invisible box behind. The on-screen
-   modal uses the same wrapper but is never hidden. */
+/* The toolbar wrapper keeps its natural height at all times: an idle pinned
+   paper hides the title by sliding the sheet edge over it (below), so the
+   content column beneath this row never moves. Only the opacity fades. The
+   on-screen modal uses the same wrapper and never hides it. */
 .journal-bar-slot {
   flex: none;
-  overflow: hidden;
-  height: var(--journal-bar-height, auto);
   opacity: 1;
-  transition: height 170ms ease, opacity 140ms ease;
+  transition: opacity 140ms ease;
 }
 
 .journal-bar-slot > .journal-bar {
-  min-height: 0;
-  overflow: hidden;
   margin: 0;
-  /* The row's old bottom margin moves inside the clipped area so collapsing
-     also reclaims the gap. */
+  /* The row's old bottom margin moves inside the wrapper so the measured
+     band (`--journal-bar-height`) covers that gap as well. */
   padding-bottom: 8px;
 }
 
-/* Idle pinned papers tuck the title/toolbar row away; hovering, keyboard
-   focus inside the row, or an active drag/resize brings it back. The row
-   stays in the DOM while hidden so Tab can still reach its controls. */
+/* Idle pinned papers slide the visible sheet edge down to just above the
+   content: the title band (cloth, border, hem and shadow) moves away with the
+   edge, so the area above it is fully transparent and clicks pass through,
+   while the content column keeps its exact position and size. The edge keeps
+   its normal border, rounded corners, stitched hem and shadow. Hovering,
+   keyboard focus inside the row, or an active drag/resize slides the sheet
+   back up. The row stays in the DOM while hidden so Tab can still reach its
+   controls. */
+html .journal-pinned-slot .journal-pinned-paper.is-toolbar-hidden {
+  pointer-events: none;
+}
+
+.journal-pinned-paper.is-toolbar-hidden > .journal-sheet {
+  top: calc(
+    var(--paper-top-gap, 22px) + var(--journal-bar-height, 0px) - 9px
+  );
+}
+
+/* The root is click-through in the idle state so the transparent band above
+   the sheet edge belongs to the desktop; the visible content keeps its own
+   pointer target. */
+.journal-pinned-paper.is-toolbar-hidden > .journal-sheet,
+.journal-pinned-paper.is-toolbar-hidden > .journal-body,
+.journal-pinned-paper.is-toolbar-hidden > .journal-reminder-row,
+.journal-pinned-paper.is-toolbar-hidden > .journal-resize {
+  pointer-events: auto;
+}
+
 .journal-pinned-paper.is-toolbar-hidden .journal-bar-slot {
-  height: 0;
   opacity: 0;
   pointer-events: none;
-  transition: height 170ms ease, opacity 120ms ease;
+  transition: opacity 120ms ease;
 }
 
-.journal-pinned-paper.is-toolbar-hidden {
-  --paper-top-gap: 5px;
-  --paper-hem-inset: 4px;
-}
-
-.journal-pinned-slot.is-hovered .journal-pinned-paper,
-.journal-pinned-paper:hover,
-.journal-pinned-paper:has(.journal-bar-slot:focus-within),
-.journal-pinned-slot.is-moving .journal-pinned-paper,
-.journal-pinned-paper.is-resizing {
-  --paper-top-gap: 22px;
-  --paper-hem-inset: 7px;
+/* Reveal rules come after the hidden rule: a class/`:hover` overlap must
+   resolve to the visible sheet. */
+.journal-pinned-slot.is-hovered .journal-pinned-paper > .journal-sheet,
+.journal-pinned-paper:hover > .journal-sheet,
+.journal-pinned-paper:has(.journal-bar-slot:focus-within) > .journal-sheet,
+.journal-pinned-slot.is-moving .journal-pinned-paper > .journal-sheet,
+.journal-pinned-paper.is-resizing > .journal-sheet {
+  top: -1px;
+  transition-duration: 80ms;
 }
 
 .journal-pinned-slot.is-hovered .journal-pinned-paper .journal-bar-slot,
@@ -130,7 +146,6 @@ body {
 .journal-pinned-paper .journal-bar-slot:focus-within,
 .journal-pinned-slot.is-moving .journal-pinned-paper .journal-bar-slot,
 .journal-pinned-paper.is-resizing .journal-bar-slot {
-  height: var(--journal-bar-height, auto);
   opacity: 1;
   pointer-events: auto;
 }
@@ -173,9 +188,9 @@ body {
 }
 
 /* A pinned paper floats among desktop content, so its page gutters are
-   tighter than the centered modal's. The top gutter follows the toolbar:
-   the title row keeps its original breathing room while visible, and the
-   hidden paper keeps only a 5px lip. */
+   tighter than the centered modal's. The top gutter is fixed: the idle
+   title-band hide slides the sheet edge past it, and the content column
+   never moves. */
 .journal-pinned-paper {
   --paper-top-gap: 22px;
   --paper-hem-inset: 7px;
@@ -183,11 +198,94 @@ body {
   padding-bottom: 10px;
 }
 
+/* The sheet layer carries the paper's chrome so the idle hide can slide the
+   visible top edge — with its border, corners, hem and shadow — down over
+   the title band. The paper root itself goes transparent for sheet hosts and
+   lets the shadow paint outside its box. */
+.journal-pinned-paper:has(> .journal-sheet) {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* The hem is drawn by the sheet layer instead. */
+.journal-pinned-paper:has(> .journal-sheet)::before {
+  content: none;
+}
+
+.journal-sheet {
+  position: absolute;
+  /* Behind the paper's content, and inside its opacity group, so the saved
+     paper opacity fades the whole sheet as one. The -1px insets line the
+     layer up with the root's (now transparent) one-pixel border. The cloth
+     stack mirrors `.journal` in styles.css: keep the two in step. */
+  z-index: -1;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  bottom: -1px;
+  border: 1px solid #c9b58d;
+  border-radius: 3px 5px 4px 6px;
+  background-color: var(--paper);
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(116, 92, 56, 0.045) 0px,
+      rgba(116, 92, 56, 0.045) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(116, 92, 56, 0.035) 0px,
+      rgba(116, 92, 56, 0.035) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.055) 0px,
+      rgba(255, 255, 255, 0.055) 1px,
+      transparent 1px,
+      transparent 7px
+    ),
+    linear-gradient(
+      168deg,
+      rgba(255, 251, 240, 0.94),
+      rgba(236, 221, 191, 0.9)
+    ),
+    radial-gradient(
+      ellipse at 18% 12%,
+      rgba(255, 255, 255, 0.28),
+      transparent 58%
+    ),
+    radial-gradient(
+      ellipse at 82% 88%,
+      rgba(142, 112, 66, 0.09),
+      transparent 64%
+    );
+  box-shadow: 0 30px 80px rgba(20, 18, 8, 0.45),
+    0 4px 14px rgba(40, 30, 16, 0.2),
+    inset 0 0 70px rgba(162, 136, 92, 0.14);
+  pointer-events: none;
+  transition: top 170ms ease;
+}
+
+/* A light stitched hem inside the cloth edge, matching the modal paper. */
+.journal-sheet::before {
+  content: "";
+  position: absolute;
+  inset: var(--paper-hem-inset, 7px);
+  border: 1px dashed rgba(120, 96, 58, 0.2);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
 /* Keep the stitched hem inside the current top gutter instead of letting it
    draw across the first toolbar line or the first checklist row. */
 .journal-pinned-paper::before {
   inset: var(--paper-hem-inset, 7px);
-  transition: inset 170ms ease;
 }
 
 .journal-pinned-paper .journal-checklist {
@@ -200,7 +298,7 @@ body {
    in a custom property so the hover rule can override it without !important. */
 .journal-pinned-paper {
   opacity: var(--journal-opacity, 1);
-  transition: opacity 180ms ease, padding-top 170ms ease;
+  transition: opacity 180ms ease;
 }
 
 .journal-pinned-slot.is-hovered .journal-pinned-paper,
@@ -362,7 +460,6 @@ body {
   left: 0;
   right: 0;
   height: var(--paper-top-gap, 22px);
-  transition: height 170ms ease;
   cursor: grab;
 }
 
@@ -400,22 +497,29 @@ body {
 /* ---------- Ctrl pass-through ---------- */
 
 /* Holding Ctrl turns pinned papers into windows onto whatever is beneath
-   them: the saved opacity and tucked toolbar stay exactly as they are, while
-   the main process yields the whole stage's pointer. The `html.` prefix and
-   the layer ancestor deliberately beat the hover / is-hovered forms above
-   (which restore opacity and reveal the toolbar). */
+   them: the saved opacity and the tucked title band stay exactly as they are,
+   while the main process yields the whole stage's pointer. The `html.` prefix
+   and the layer ancestor deliberately beat the hover / is-hovered forms above
+   (which restore opacity and expand the sheet). */
 html.is-control-through .journal-pinned-layer .journal-pinned-paper {
   opacity: var(--journal-opacity, 1);
   transition-duration: 0ms;
-  --paper-top-gap: 5px;
-  --paper-hem-inset: 4px;
+}
+
+html.is-control-through
+  .journal-pinned-layer
+  .journal-pinned-paper
+  > .journal-sheet {
+  top: calc(
+    var(--paper-top-gap, 22px) + var(--journal-bar-height, 0px) - 9px
+  );
+  transition: none;
 }
 
 html.is-control-through
   .journal-pinned-layer
   .journal-pinned-paper
   .journal-bar-slot {
-  height: 0;
   opacity: 0;
   pointer-events: none;
   transition: none;
@@ -427,15 +531,19 @@ html.is-control-through
   .journal-pinned-layer
   .journal-pinned-paper:focus-within {
   opacity: 1;
-  --paper-top-gap: 22px;
-  --paper-hem-inset: 7px;
+}
+
+html.is-control-through
+  .journal-pinned-layer
+  .journal-pinned-paper:focus-within
+  > .journal-sheet {
+  top: -1px;
 }
 
 html.is-control-through
   .journal-pinned-layer
   .journal-pinned-paper:focus-within
   .journal-bar-slot {
-  height: var(--journal-bar-height, auto);
   opacity: 1;
   pointer-events: auto;
 }

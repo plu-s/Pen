@@ -295,8 +295,11 @@ function PinnedPaper({
     ) {
       return
     }
-    const bar = target.closest('.journal-bar')
-    if (!bar && target !== event.currentTarget) return
+    // The sheet layer owns the pointer while an idle paper hides its title
+    // band; its top strip is the same header handle.
+    const header =
+      target.closest('.journal-bar') || target.closest('.journal-sheet')
+    if (!header && target !== event.currentTarget) return
     const bounds = event.currentTarget.getBoundingClientRect()
     if (event.clientY - bounds.top > 64) return
     event.preventDefault()

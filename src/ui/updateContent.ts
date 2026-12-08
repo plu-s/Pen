@@ -15,6 +15,14 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '3.4.0',
+    title: '钉住档案收起标题时保留正常纸边',
+    items: [
+      '钉住的档案空闲时，标题区随纸的上边缘一起向下收起：上边缘保留正常的边框、圆角、缝线与阴影，原来的标题区域完全透明、点击会穿透到桌面。',
+      '收起与展开只移动纸的上边缘，清单的位置、大小和滚动位置始终不变；在工具栏内输入或正在拖动／缩放时保持展开。',
+    ],
+  },
+  {
     version: '3.3.0',
     title: '钉纸透明度、Ctrl 穿透与更利落的标题栏',
     items: [

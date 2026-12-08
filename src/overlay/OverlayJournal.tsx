@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -92,10 +93,10 @@ export function OverlayJournal({
   /** The pinned paper's opacity slider is an open paper tool. */
   const [opacityOpen, setOpacityOpen] = useState(false)
   /**
-   * The measured height of the title/toolbar row. The auto-hide animation
-   * needs an exact pixel height: an auto-height box does not collapse to 0
-   * through a CSS grid row, and a hardcoded height would clip a different
-   * font stack.
+   * The measured height of the title/toolbar row. A pinned paper hides its
+   * title band by sliding the sheet's top edge down, and that edge must land
+   * exactly above the content: an off measurement would leave a gap or clip
+   * into the first row.
    */
   const [toolbarHeight, setToolbarHeight] = useState(0)
   /** Live size while the handle is dragged; the committed size is data. */
@@ -146,10 +147,10 @@ export function OverlayJournal({
 
   const hasArchive = archive !== null
 
-  // Measure the toolbar row so the pinned auto-hide can animate to an exact
-  // zero height. The bar keeps its intrinsic height even while the slot clips
-  // it, so a measurement taken in the hidden state is valid too.
-  useEffect(() => {
+  // Measure the toolbar row so the hidden sheet edge lands exactly above the
+  // content. This runs before paint: showing the idle edge with a stale 0
+  // height would flash paper where the title belongs.
+  useLayoutEffect(() => {
     if (!hasArchive) return
     const bar = toolbarRef.current
     if (!bar) return
@@ -524,33 +525,30 @@ export function OverlayJournal({
   )
 
   // The CSS variable, not an inline opacity, so hover can always override it.
+  // The measured title-band height feeds the idle slide of the sheet edge.
   const pinnedPaperStyle = archive
     ? ({
         ...(sizeStyle ?? {}),
         '--journal-opacity': String(journalOpacity),
+        ...(toolbarHeight > 0
+          ? { '--journal-bar-height': `${toolbarHeight}px` }
+          : {}),
       } as CSSProperties)
     : undefined
 
   const paperClass = `journal${archive ? '' : ' journal-screen-notice'}${
     pinned ? ' journal-pinned-paper' : ''
   }${
-    pinned && !hovered && !opacityOpen ? ' is-toolbar-hidden' : ''
+    pinned && archive && !hovered && !opacityOpen
+      ? ' is-toolbar-hidden'
+      : ''
   }${restored && !pinned ? ' is-restored' : ''}`
 
   const paper = (
     <>
       {archive ? (
         <>
-          <div
-            className="journal-bar-slot"
-            style={
-              toolbarHeight > 0
-                ? ({
-                    '--journal-bar-height': `${toolbarHeight}px`,
-                  } as CSSProperties)
-                : undefined
-            }
-          >
+          <div className="journal-bar-slot">
             <div ref={toolbarRef} className="journal-bar">
               <input
                 ref={titleRef}
@@ -659,6 +657,10 @@ export function OverlayJournal({
           style={pinnedPaperStyle}
           {...(dragProps ?? {})}
         >
+          {/* The sheet's paper chrome lives on its own layer so the idle
+              title-band hide can slide the visible top edge down with a
+              normal border, corners, hem and shadow. */}
+          {archive && <div className="journal-sheet" aria-hidden="true" />}
           {paper}
         </div>
         {opacityPanel}
