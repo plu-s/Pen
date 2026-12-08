@@ -290,19 +290,8 @@ export function OnboardingGuide() {
                   {STEPS.length} 步都学会了
                 </p>
                 <p className="guide-detail">
-                  另外还有三个功能可以慢慢试，引导不会再来打扰你：
+                  更多功能与玩法，可以到右上角设置里的「使用指南」查看。
                 </p>
-                <ul className="guide-extra">
-                  <li>
-                    <strong>设提醒</strong>：点档案里的铃铛，选个时间。
-                  </li>
-                  <li>
-                    <strong>调脾气</strong>：按住牛马不放，按得越久越暴躁。
-                  </li>
-                  <li>
-                    <strong>吃饱</strong>：打开档案，把草料全部勾上。
-                  </li>
-                </ul>
               </>
             ) : (
               <>

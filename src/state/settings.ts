@@ -33,3 +33,8 @@ export function setOnboardingDone(done: boolean): void {
   if (settings.onboardingDone === done) return
   update({ onboardingDone: done })
 }
+
+export function setLastSeenVersion(version: string): void {
+  if (settings.lastSeenVersion === version) return
+  update({ lastSeenVersion: version })
+}

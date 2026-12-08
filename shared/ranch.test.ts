@@ -359,6 +359,19 @@ describe('ranch document', () => {
     expect(result.document.settings.onboardingDone).toBe(false)
   })
 
+  it('normalises the last acknowledged update version', () => {
+    const document = documentWithPen()
+    document.settings.lastSeenVersion = '3.3.0'
+    const roundTrip = normalizeDocument(JSON.parse(JSON.stringify(document)))
+    expect(roundTrip.document.settings.lastSeenVersion).toBe('3.3.0')
+
+    const raw = JSON.parse(JSON.stringify(document))
+    raw.settings.lastSeenVersion = 42
+    expect(normalizeDocument(raw).document.settings.lastSeenVersion).toBeNull()
+    raw.settings.lastSeenVersion = ''
+    expect(normalizeDocument(raw).document.settings.lastSeenVersion).toBeNull()
+  })
+
   it('honours an explicit onboarding flag', () => {
     const document = documentWithPen()
     document.settings.onboardingDone = false

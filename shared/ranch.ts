@@ -57,6 +57,11 @@ export interface RanchSettings {
   soundEnabled: boolean
   /** The first-run guide has been completed or skipped. */
   onboardingDone: boolean
+  /**
+   * App version whose update page was last acknowledged, or null when the
+   * setting predates the update page. Compared as a version, not a timestamp.
+   */
+  lastSeenVersion: string | null
 }
 
 /** The single document persisted in the desktop data file. */
@@ -325,6 +330,11 @@ function normalizeSettings(raw: unknown): RanchSettings {
   return {
     soundEnabled: source.soundEnabled !== false,
     onboardingDone: source.onboardingDone === true,
+    lastSeenVersion:
+      typeof source.lastSeenVersion === 'string' &&
+      source.lastSeenVersion.length > 0
+        ? source.lastSeenVersion.slice(0, 40)
+        : null,
   }
 }
 
@@ -336,6 +346,7 @@ export function emptyDocument(now = new Date()): RanchDocument {
     settings: {
       soundEnabled: true,
       onboardingDone: false,
+      lastSeenVersion: null,
     },
   }
 }

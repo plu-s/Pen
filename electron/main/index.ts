@@ -1622,7 +1622,10 @@ async function start(): Promise<void> {
   protocol.handle('app', serveRenderer)
 
   repository = new RanchRepository(resolvedDirs.dataDir)
-  bootstrap = await repository.initialize()
+  bootstrap = {
+    ...(await repository.initialize()),
+    version: app.getVersion(),
+  }
   soundEnabled = bootstrap.document.settings.soundEnabled
 
   registerIpc()

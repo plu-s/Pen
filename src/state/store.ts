@@ -58,6 +58,8 @@ export interface FieldStore {
   rancherMenu: boolean
   settingsOpen: boolean
   helpOpen: boolean
+  /** The one-time update page for this app version is open. */
+  whatsNewOpen: boolean
   notice: { id: number; message: string } | null
   /**
    * Animals released to graze the screen, by id. This is a purely on-screen
@@ -118,6 +120,8 @@ export interface FieldStore {
   closeSettings: () => void
   openHelp: () => void
   closeHelp: () => void
+  openWhatsNew: () => void
+  closeWhatsNew: () => void
   showNotice: (message: string) => void
   dismissNotice: () => void
 }
@@ -212,6 +216,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
   rancherMenu: false,
   settingsOpen: false,
   helpOpen: false,
+  whatsNewOpen: false,
   notice: null,
   grazingAnimalIds: [],
   grazingSpawns: {},
@@ -810,6 +815,14 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
       closeHelp: () => {
         playCue('paper-close')
         set({ helpOpen: false })
+      },
+
+      openWhatsNew: () => {
+        set({ whatsNewOpen: true })
+      },
+
+      closeWhatsNew: () => {
+        set({ whatsNewOpen: false })
       },
 
       showNotice: (message) => {

@@ -77,6 +77,8 @@ export const IPC_CHANNELS = {
 
 export interface BootstrapPayload {
   document: RanchDocument
+  /** App version, so the renderer can show version notices and remember them. */
+  version: string
   /** Non-fatal notice, e.g. recovered from a backup after corruption. */
   warning?: string
 }

@@ -1,0 +1,83 @@
+/**
+ * User-facing release notes for the one-time update page. Notes are cumulative
+ * from the baseline below; the page only lists versions newer than the version
+ * the user last acknowledged (or newer than the baseline for older data).
+ */
+
+export const UPDATE_NOTICE_BASELINE = '3.1.0'
+
+export interface UpdateRelease {
+  version: string
+  title: string
+  items: string[]
+}
+
+/** Newest first: the page opens with what changed in the running version. */
+export const UPDATE_RELEASES: UpdateRelease[] = [
+  {
+    version: '3.3.0',
+    title: '钉纸透明度与更利落的标题栏',
+    items: [
+      '钉住档案可调透明度（20%–100%），每张独立保存；鼠标悬停时自动恢复不透明。',
+      '鼠标离开纸面后，标题与工具栏自动收起，移回后恢复。',
+      '设置图标改为三条横线；新手引导结尾改为指向设置里的使用指南。',
+    ],
+  },
+  {
+    version: '3.2.0',
+    title: '跨屏放养、设置与更安静的桌面',
+    items: [
+      '屏幕覆盖层支持多显示器与跨屏拖拽，不同屏幕可以各钉一张档案。',
+      '放养气泡改为念未完成事项，并修复牛马对顶；提醒舞台不再出现在任务栏。',
+      '新增设置与使用指南，声音开关统一管理；进圈后可用 Tab 切换牛马圈；新手引导精简为五步并新增「钉在屏幕」。',
+    ],
+  },
+]
+
+/** Parse the numeric dotted prefix of a version (tolerates a leading v). */
+function versionParts(value: string): number[] {
+  return value
+    .trim()
+    .replace(/^v/i, '')
+    .split(/[.+-]/)
+    .slice(0, 3)
+    .map((part) => {
+      const parsed = Number.parseInt(part, 10)
+      return Number.isFinite(parsed) ? parsed : 0
+    })
+}
+
+/** Numeric three-part comparison: negative, zero, or positive. */
+export function compareVersions(a: string, b: string): number {
+  const left = versionParts(a)
+  const right = versionParts(b)
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0)
+    if (difference !== 0) return difference > 0 ? 1 : -1
+  }
+  return 0
+}
+
+/**
+ * Releases to show for this launch. A missing marker falls back to the
+ * baseline so long-time users see the complete 3.1.0+ story once; once a
+ * version is acknowledged only later releases are listed.
+ */
+export function updateReleasesFor(
+  currentVersion: string,
+  lastSeenVersion: string | null,
+): UpdateRelease[] {
+  const requestedFloor =
+    lastSeenVersion && lastSeenVersion.length > 0
+      ? lastSeenVersion
+      : UPDATE_NOTICE_BASELINE
+  const floor =
+    compareVersions(requestedFloor, UPDATE_NOTICE_BASELINE) < 0
+      ? UPDATE_NOTICE_BASELINE
+      : requestedFloor
+  return UPDATE_RELEASES.filter(
+    (release) =>
+      compareVersions(release.version, floor) > 0 &&
+      compareVersions(release.version, currentVersion) <= 0,
+  )
+}

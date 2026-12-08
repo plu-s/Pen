@@ -9,6 +9,8 @@ import { FieldNotice } from './FieldNotice'
 import { OnboardingGuide } from './OnboardingGuide'
 import { SettingsSheet } from './SettingsSheet'
 import { HelpPage } from './HelpPage'
+import { UpdateNotice } from './UpdateNotice'
+import { dismissUpdateNotice } from '../state/updateNotice'
 
 export function SceneOverlays() {
   useEffect(() => {
@@ -16,6 +18,10 @@ export function SceneOverlays() {
       if (event.key !== 'Escape') return
       if (event.isComposing) return
       const state = useFieldStore.getState()
+      if (state.whatsNewOpen) {
+        dismissUpdateNotice()
+        return
+      }
       if (state.confirm) {
         state.cancelConfirm()
         return
@@ -68,6 +74,7 @@ export function SceneOverlays() {
       <ConfirmSheet />
       <SettingsSheet />
       <HelpPage />
+      <UpdateNotice />
       <AnimalSearch />
       <FieldNotice />
       <OnboardingGuide />

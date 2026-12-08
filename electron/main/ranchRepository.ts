@@ -84,7 +84,7 @@ export class RanchRepository {
   }
 
   /** Read (or create, or recover) the document before the window opens. */
-  async initialize(): Promise<BootstrapPayload> {
+  async initialize(): Promise<Omit<BootstrapPayload, 'version'>> {
     await mkdir(this.baseDir, { recursive: true })
 
     let raw: string | null = null

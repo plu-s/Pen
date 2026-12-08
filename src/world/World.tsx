@@ -314,7 +314,8 @@ export function World() {
         state.searchOpen ||
         state.rancherMenu ||
         state.settingsOpen ||
-        state.helpOpen,
+        state.helpOpen ||
+        state.whatsNewOpen,
     ),
   )
 
@@ -750,7 +751,13 @@ export function World() {
           if (isTypingTarget(target) && !inSearch) return
           const state = useFieldStore.getState()
           event.preventDefault()
-          if (state.settingsOpen || state.helpOpen) return
+          if (
+            state.settingsOpen ||
+            state.helpOpen ||
+            state.whatsNewOpen
+          ) {
+            return
+          }
           if (state.searchOpen) state.closeSearch()
           else state.openSearch()
         }
@@ -773,7 +780,8 @@ export function World() {
           state.rancherMenu ||
           state.penMenuId ||
           state.settingsOpen ||
-          state.helpOpen
+          state.helpOpen ||
+          state.whatsNewOpen
         ) {
           return
         }
@@ -799,7 +807,8 @@ export function World() {
         state.rancherMenu ||
         state.penMenuId ||
         state.settingsOpen ||
-        state.helpOpen
+        state.helpOpen ||
+        state.whatsNewOpen
       ) {
         return
       }

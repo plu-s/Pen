@@ -29,6 +29,8 @@ export const desktopPlatform: DesktopPlatform =
 /** Synchronously injected by preload; no async hydration or loading state. */
 export const bootstrap: BootstrapPayload = api?.bootstrap ?? {
   document: emptyDocument(),
+  // Browser-only development never shows the versioned update page.
+  version: '0.0.0',
 }
 
 export const bootstrapDocument: RanchDocument = bootstrap.document

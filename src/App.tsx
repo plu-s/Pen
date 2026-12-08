@@ -4,10 +4,14 @@ import { ReminderController } from './ui/ReminderController'
 import { ArchiveBridge } from './ui/ArchiveBridge'
 import { SettingsEntry } from './ui/SettingsEntry'
 import { initPersistence } from './state/persistence'
+import { checkForUpdateNotice } from './state/updateNotice'
 
 export default function App() {
   useEffect(() => {
+    // Persistence first: acknowledging the version notice should be saved by
+    // the same subscription as the rest of the settings.
     initPersistence()
+    checkForUpdateNotice()
   }, [])
 
   return (
