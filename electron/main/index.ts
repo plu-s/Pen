@@ -109,6 +109,14 @@ interface OverlayStage {
   displayId: number
   ready: boolean
   hideTimer: NodeJS.Timeout | null
+  /**
+   * The renderer's latest hit-test intent: true when the pointer is over
+   * something that should receive clicks on this stage. The main process
+   * combines it with the Ctrl-through gate when arming the window.
+   */
+  interactive: boolean
+  /** A paper/beast gesture owns the pointer; Ctrl must not steal it. */
+  busy: boolean
 }
 
 const overlayStages = new Map<number, OverlayStage>()
@@ -119,6 +127,12 @@ let currentReminders: ReminderView[] = []
  * document so a stage can be silent from its very first frame.
  */
 let soundEnabled = true
+/**
+ * Whether Ctrl is currently held. While it is, stages that carry pinned
+ * papers yield the pointer so clicks land on the window below the paper.
+ * This is a transient observation, never persisted.
+ */
+let controlThrough = false
 /** The animal whose modal archive is currently open, and its stage display. */
 let archiveOpenId: string | null = null
 let archiveOpenDisplayId: number | null = null
@@ -565,6 +579,14 @@ function sendStageSound(stage: OverlayStage): void {
   stage.win.webContents.send(IPC_CHANNELS.overlaySoundState, soundEnabled)
 }
 
+function sendStageControlThrough(stage: OverlayStage): void {
+  if (!stage.ready || stage.win.isDestroyed()) return
+  stage.win.webContents.send(
+    IPC_CHANNELS.overlayControlState,
+    controlThrough,
+  )
+}
+
 function sendStageDragPreview(stage: OverlayStage): void {
   if (!stage.ready || stage.win.isDestroyed()) return
   stage.win.webContents.send(
@@ -659,6 +681,10 @@ function clearStagePapers(displayId: number): string[] {
     archiveStates.delete(animalId)
     notifyArchiveClosed(animalId)
   }
+  // The Ctrl gate depends on whether this display still carries papers and
+  // on whether its modal slot is occupied.
+  const stage = overlayStages.get(displayId)
+  if (stage) applyStageHitTest(stage)
   return [...closed]
 }
 
@@ -705,6 +731,48 @@ function stageHasOccupants(displayId: number): boolean {
   return false
 }
 
+/**
+ * Whether Ctrl should make this stage yield the pointer to the window below.
+ * `setIgnoreMouseEvents` is window-wide, so this is the only way to let a
+ * click pass through a pinned paper (and anything drawn above it). No modal
+ * may be open on the stage: its full-screen backdrop must keep receiving the
+ * click that dismisses it.
+ */
+function stageCtrlGate(stage: OverlayStage): boolean {
+  if (!controlThrough) return false
+  if (stage.busy) return false
+  if (pinnedIdsOn(stage.displayId).length === 0) return false
+  if (archiveOpenId !== null && archiveOpenDisplayId === stage.displayId) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Arm the stage's pointer hit-testing from the renderer's last hit-test
+ * intent plus the Ctrl gate. Keep every setIgnoreMouseEvents call routed
+ * through here while papers exist so the two inputs cannot disagree.
+ */
+function applyStageHitTest(stage: OverlayStage): void {
+  if (stage.win.isDestroyed()) return
+  const ignore =
+    !stage.interactive || stageCtrlGate(stage)
+  stage.win.setIgnoreMouseEvents(ignore, { forward: true })
+}
+
+/**
+ * Record an observed Ctrl state (last writer wins; forwarded mouse moves are
+ * the continuous, self-healing source) and re-arm every stage immediately.
+ */
+function setGlobalControlThrough(value: boolean): void {
+  if (value === controlThrough) return
+  controlThrough = value
+  for (const stage of overlayStages.values()) {
+    sendStageControlThrough(stage)
+    applyStageHitTest(stage)
+  }
+}
+
 function presentStage(stage: OverlayStage): void {
   const win = stage.win
   if (win.isDestroyed() || !stage.ready) return
@@ -716,6 +784,10 @@ function presentStage(stage: OverlayStage): void {
   // Bounds were chosen at creation; moving the window here would race the
   // renderer's first layout and shift the landing spots.
   win.setAlwaysOnTop(true, 'floating')
+  // A freshly presented stage starts click-through; the renderer arms it
+  // again from the next forwarded pointer move.
+  stage.interactive = false
+  stage.busy = false
   win.setIgnoreMouseEvents(true, { forward: true })
   win.showInactive()
   keepStageOffTaskbar(win)
@@ -726,6 +798,8 @@ function restoreStagePassive(stage: OverlayStage): void {
   if (win.isDestroyed()) return
   win.blur()
   win.setFocusable(false)
+  stage.interactive = false
+  stage.busy = false
   win.setIgnoreMouseEvents(true, { forward: true })
   keepStageOffTaskbar(win)
 }
@@ -844,6 +918,8 @@ function createStage(display: Display): void {
     displayId: display.id,
     ready: false,
     hideTimer: null,
+    interactive: false,
+    busy: false,
   }
   overlayStages.set(display.id, stage)
 
@@ -873,6 +949,8 @@ function createStage(display: Display): void {
     // main process match so a reload can never leave the stage capturing
     // clicks meant for the desktop. Only this display's papers died.
     if (loadedOnce) closeStageArchives(stage)
+    stage.interactive = false
+    stage.busy = false
     win.setFocusable(false)
     win.setIgnoreMouseEvents(true, { forward: true })
   })
@@ -895,6 +973,7 @@ function createStage(display: Display): void {
     }
     sendStageInfo(stage)
     sendStageSound(stage)
+    sendStageControlThrough(stage)
     sendStagePinned(stage)
     sendStageReminders(stage)
     sendStageDragPreview(stage)
@@ -911,6 +990,8 @@ function createStage(display: Display): void {
       return
     }
     if (win.isVisible()) {
+      stage.interactive = false
+      stage.busy = false
       win.setIgnoreMouseEvents(true, { forward: true })
       return
     }
@@ -988,6 +1069,7 @@ function openOverlayArchive(animalId: string, stage: OverlayStage): void {
       pinnedStage.win.focus()
       keepStageOffTaskbar(pinnedStage.win)
       sendStagePinned(pinnedStage)
+      applyStageHitTest(pinnedStage)
     }
     return
   }
@@ -1007,6 +1089,8 @@ function openOverlayArchive(animalId: string, stage: OverlayStage): void {
           restoreStagePassive(previousStage)
         }
         sendStagePinned(previousStage)
+        // Its modal slot is free again; Ctrl may yield its papers now.
+        applyStageHitTest(previousStage)
       }
     }
   }
@@ -1016,6 +1100,7 @@ function openOverlayArchive(animalId: string, stage: OverlayStage): void {
   presentStage(stage)
   win.focus()
   keepStageOffTaskbar(win)
+  applyStageHitTest(stage)
   notifyArchiveOpened(animalId)
   reconcileStages()
 }
@@ -1034,6 +1119,8 @@ function closeOverlayArchive(): void {
       // puts the stage back to sleep.
       if (pinnedIdsOn(displayId).length === 0) restoreStagePassive(stage)
       sendStagePinned(stage)
+      // The modal slot is free; the Ctrl gate may apply again.
+      applyStageHitTest(stage)
     }
   }
   reconcileStages()
@@ -1085,6 +1172,8 @@ function pinOverlayArchive(
           restoreStagePassive(previousStage)
         }
         sendStagePinned(previousStage)
+        // Its modal slot may have just emptied; the gate conditions changed.
+        applyStageHitTest(previousStage)
       }
     }
   }
@@ -1110,6 +1199,8 @@ function pinOverlayArchive(
   if (cached) sendOverlayArchiveState(cached)
   sendStagePinned(stage)
   presentStage(stage)
+  // The stage now carries a paper; if Ctrl is held, it yields the pointer.
+  applyStageHitTest(stage)
   if (focus) {
     stage.win.focus()
     keepStageOffTaskbar(stage.win)
@@ -1124,7 +1215,11 @@ function unpinOverlayArchive(animalId: string): void {
   pinnedArchiveDisplay.delete(animalId)
   const stage =
     displayId !== undefined ? overlayStages.get(displayId) : undefined
-  if (stage && !stage.win.isDestroyed()) sendStagePinned(stage)
+  if (stage && !stage.win.isDestroyed()) {
+    sendStagePinned(stage)
+    // Paper count changed: re-evaluate the Ctrl gate right away.
+    applyStageHitTest(stage)
+  }
   forgetArchive(animalId)
   if (displayId !== undefined) {
     // Unpinning to a modal is two IPC messages (unpin, then open). Give the
@@ -1136,6 +1231,7 @@ function unpinOverlayArchive(animalId: string): void {
       if (archiveOpenId === null || archiveOpenDisplayId !== displayId) {
         restoreStagePassive(current)
       }
+      applyStageHitTest(current)
     }, 30)
   }
   reconcileStages()
@@ -1394,7 +1490,32 @@ function registerIpc(): void {
   ipcMain.on(IPC_CHANNELS.overlayInteractive, (event, value: unknown) => {
     const stage = stageOfSender(event.sender)
     if (!stage || stage.win.isDestroyed()) return
-    stage.win.setIgnoreMouseEvents(value !== true, { forward: true })
+    stage.interactive = value === true
+    // Ctrl may be yielding the pointer right now; the gate is applied here
+    // too so a late hit-test message cannot re-arm the paper mid-hold.
+    applyStageHitTest(stage)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayControlThrough, (event, value: unknown) => {
+    if (!stageOfSender(event.sender)) return
+    if (typeof value !== 'boolean') return
+    setGlobalControlThrough(value)
+  })
+
+  ipcMain.on(IPC_CHANNELS.overlayGesture, (event, value: unknown) => {
+    const stage = stageOfSender(event.sender)
+    if (!stage || stage.win.isDestroyed()) return
+    if (typeof value !== 'boolean') return
+    stage.busy = value
+    // Starting a gesture must immediately un-yield the pointer; ending one
+    // may re-apply the Ctrl gate.
+    applyStageHitTest(stage)
+  })
+
+  ipcMain.on(IPC_CHANNELS.controlThrough, (event, value: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return
+    if (typeof value !== 'boolean') return
+    setGlobalControlThrough(value)
   })
 
   ipcMain.on(IPC_CHANNELS.overlayArchiveOpen, (event, value: unknown) => {
@@ -1607,9 +1728,13 @@ function createWindow(): void {
   // reappear as a ghost on the next stage.
   mainWindow.webContents.on('did-start-loading', () => {
     clearDragPreview()
+    // A reload drops the renderer that observed Ctrl; a lost keyup must not
+    // leave the stages permanently yielded.
+    setGlobalControlThrough(false)
   })
   mainWindow.webContents.on('render-process-gone', () => {
     clearDragPreview()
+    setGlobalControlThrough(false)
   })
 
   mainWindow.on('closed', () => {

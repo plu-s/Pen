@@ -402,6 +402,18 @@ export function OverlayApp() {
   const suppressedRef = useRef(new Set<string>())
   const removeTimersRef = useRef(new Map<string, number>())
   const interactiveRef = useRef(false)
+  /**
+   * Ctrl as observed on this stage. It comes from forwarded pointer moves,
+   * the stage's own keyboard when focused, and the pasture's key reports.
+   */
+  const controlHeldRef = useRef(false)
+  /**
+   * True while Ctrl actually yields the pointer. A paper/beast gesture keeps
+   * it false so the main process never drops input mid-capture.
+   */
+  const controlThroughRef = useRef(false)
+  /** Last gesture flag reported to the main process. */
+  const gestureBusyRef = useRef(false)
   /** The animal whose modal archive is currently open on the stage. */
   const [archiveAnimalId, setArchiveAnimalId] = useState<string | null>(null)
   /** True when the modal paper was just unpinned and must not animate in. */
@@ -510,6 +522,14 @@ export function OverlayApp() {
   }, [])
 
   useEffect(() => {
+    // The pasture can observe Ctrl while it has focus and the pointer rests
+    // on this stage; apply it locally without echoing it back.
+    return window.penOverlay?.onControlThrough((enabled) => {
+      observeControl(enabled, false)
+    })
+  }, [])
+
+  useEffect(() => {
     return window.penOverlay?.onArchiveDismiss((notice) => {
       // Main closed this stage's optimistic modal (the animal is pinned on
       // another display, or that display's paper took the modal slot).
@@ -557,6 +577,75 @@ export function OverlayApp() {
     if (next === interactiveRef.current) return
     interactiveRef.current = next
     window.penOverlay?.setInteractive(next)
+  }
+
+  /** Send the physical Ctrl state; the main process owns the input gate. */
+  function reportControlThrough() {
+    window.penOverlay?.setControlThrough(controlHeldRef.current)
+  }
+
+  /**
+   * Tell main whether a pointer-capturing gesture owns this stage. It is a
+   * separate signal from Ctrl so a Ctrl release during a gesture cannot
+   * un-gate the paper mid-capture (and an echo cannot erase the key state).
+   */
+  function reportGesture() {
+    const busy = Boolean(paperGestureRef.current || dragRef.current)
+    if (busy === gestureBusyRef.current) return
+    gestureBusyRef.current = busy
+    window.penOverlay?.setGesture(busy)
+  }
+
+  /**
+   * Re-derive whether Ctrl yields the pointer and reflect it in the DOM
+   * synchronously (class first, React state second) so crossing the paper
+   * with Ctrl held can never flash it opaque. Gestures win over Ctrl: the
+   * main process must not drop input while a drag/resize owns the pointer.
+   */
+  function syncControlVisuals() {
+    const active =
+      controlHeldRef.current &&
+      !paperGestureRef.current &&
+      !dragRef.current
+    if (active === controlThroughRef.current) return
+    const wasActive = controlThroughRef.current
+    controlThroughRef.current = active
+    document.documentElement.classList.toggle(
+      'is-control-through',
+      active,
+    )
+    if (active) {
+      setHoveredPinnedId(null)
+      const hovering = hoverKeyRef.current
+      hoverKeyRef.current = null
+      if (hovering) scheduleHoverBubbleHide(hovering)
+      return
+    }
+    // Ctrl was released (or a gesture ended): show the paper under the last
+    // known pointer again without waiting for a fresh move.
+    if (wasActive) {
+      const point = lastPointerRef.current
+      if (!point) return
+      const target = document.elementFromPoint(point.x, point.y)
+      setHoveredPinnedId(pinnedPaperIdAt(target))
+    }
+  }
+
+  /**
+   * A source observed Ctrl. Local observations (pointer/key) report to the
+   * main process; the main-process broadcast does not, to avoid a loop.
+   */
+  function observeControl(next: boolean, report: boolean) {
+    if (next === controlHeldRef.current) return
+    controlHeldRef.current = next
+    syncControlVisuals()
+    if (report) reportControlThrough()
+  }
+
+  /** Re-derive after a gesture begins/ends and tell main it is over. */
+  function refreshControl() {
+    syncControlVisuals()
+    reportGesture()
   }
 
   function moveBeast(key: string, x: number, y: number) {
@@ -722,6 +811,14 @@ export function OverlayApp() {
    * that never moved.
    */
   function refreshHoverAt(clientX: number, clientY: number) {
+    // Ctrl is yielding the pointer to the window below; the herd must not
+    // react to a pointer that no longer belongs to this stage.
+    if (controlThroughRef.current) {
+      const previous = hoverKeyRef.current
+      hoverKeyRef.current = null
+      if (previous) scheduleHoverBubbleHide(previous)
+      return
+    }
     const target = document.elementFromPoint(clientX, clientY)
     const beast = target?.closest<HTMLElement>(
       '.reminder-beast[data-beast-key]',
@@ -945,7 +1042,9 @@ export function OverlayApp() {
     // to another display's paper, so the local mirror can be stale here.
     interactiveRef.current = next
     window.penOverlay?.setInteractive(next)
-    setHoveredPinnedId(pinnedPaperIdAt(target))
+    setHoveredPinnedId(
+      controlThroughRef.current ? null : pinnedPaperIdAt(target),
+    )
     // The paper DOM must be gone before elementFromPoint can see what is
     // underneath; the pinned list covers appearing/disappearing papers.
   }, [archiveAnimalId, pinnedPapers])
@@ -988,6 +1087,8 @@ export function OverlayApp() {
     roamer.dragging = true
     roamer.pauseUntil = 0
     wrapper.classList.add('is-grabbed')
+    // Ctrl must not drop input while this gesture owns the pointer.
+    refreshControl()
   }
 
   /**
@@ -1073,13 +1174,17 @@ export function OverlayApp() {
       drag.lastScreenY - window.screenY,
     )
     setStageInteractive(Boolean(target?.closest(INTERACTIVE_SELECTOR)))
-    setHoveredPinnedId(pinnedPaperIdAt(target))
+    setHoveredPinnedId(
+      controlThroughRef.current ? null : pinnedPaperIdAt(target),
+    )
   }
 
   function settleBeastDrag(pointerId: number, cancelled: boolean) {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== pointerId) return
     dragRef.current = null
+    // A beast gesture owns the pointer; only now may Ctrl yield it again.
+    refreshControl()
     drag.wrapper.classList.remove('is-grabbed', 'is-outside')
     const roamer = roamersRef.current.get(drag.key)
     if (!roamer) return
@@ -1524,7 +1629,11 @@ export function OverlayApp() {
       // The herd moves under a stationary pointer too: re-check the beast at
       // the last known pointer position so a hover bubble follows what is
       // actually there, not the previous move event.
-      if (!dragRef.current && !paperGestureRef.current) {
+      if (
+        !dragRef.current &&
+        !paperGestureRef.current &&
+        !controlThroughRef.current
+      ) {
         const point = lastPointerRef.current
         if (point) refreshHoverAt(point.x, point.y)
       }
@@ -1642,6 +1751,9 @@ export function OverlayApp() {
     const setInteractive = setStageInteractive
     const onMove = (event: MouseEvent) => {
       lastPointerRef.current = { x: event.clientX, y: event.clientY }
+      // Forwarded moves carry the real modifier state even while the stage
+      // is click-through, which is the continuous source for Ctrl here.
+      observeControl(event.ctrlKey === true, true)
       if (archiveOpenRef.current) {
         // The archive's full-screen backdrop owns the pointer so a click on
         // empty space can dismiss it. Keep the stage armed even when the
@@ -1662,6 +1774,7 @@ export function OverlayApp() {
           return
         }
         paperGestureRef.current = false
+        refreshControl()
       }
       // A carried beast keeps the stage clickable even when the pointer is
       // beyond its edge; losing capture would strand the drag.
@@ -1677,7 +1790,11 @@ export function OverlayApp() {
       }
       const target = document.elementFromPoint(event.clientX, event.clientY)
       setInteractive(Boolean(target?.closest(INTERACTIVE_SELECTOR)))
-      setHoveredPinnedId(pinnedPaperIdAt(target))
+      // While Ctrl yields the pointer the paper must stay in its idle look;
+      // main may also re-arm after Ctrl is released, so keep the mirror fed.
+      setHoveredPinnedId(
+        controlThroughRef.current ? null : pinnedPaperIdAt(target),
+      )
       // A released beast under the pointer quietly quotes one unfinished
       // row. Reminders keep their standing title bubble, so they are ignored
       // here.
@@ -1685,15 +1802,26 @@ export function OverlayApp() {
     }
     const onPaperPointerDown = (event: PointerEvent) => {
       const target = event.target
-      paperGestureRef.current = Boolean(
+      const next = Boolean(
         target instanceof Element &&
           target.closest(
             '.journal-pinned-paper, .journal-opacity-panel',
           ),
       )
+      if (next === paperGestureRef.current) return
+      paperGestureRef.current = next
+      refreshControl()
     }
     const onPaperPointerEnd = () => {
+      if (!paperGestureRef.current) return
       paperGestureRef.current = false
+      refreshControl()
+    }
+    // Ctrl is also an editing modifier for the focused paper. Observe it
+    // without preventing default (Ctrl+Enter / copy keep working).
+    const onControlKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Control' || event.repeat) return
+      observeControl(event.type === 'keydown', true)
     }
     // Safety net if the pointer leaves the stage without a final move
     // landing on empty ground. While a beast or paper gesture is carried the
@@ -1702,6 +1830,7 @@ export function OverlayApp() {
     const onLeave = () => {
       if (archiveOpenRef.current || dragRef.current) return
       paperGestureRef.current = false
+      refreshControl()
       setInteractive(false)
       setHoveredPinnedId(null)
       lastPointerRef.current = null
@@ -1713,18 +1842,26 @@ export function OverlayApp() {
     window.addEventListener('pointerdown', onPaperPointerDown, true)
     window.addEventListener('pointerup', onPaperPointerEnd, true)
     window.addEventListener('pointercancel', onPaperPointerEnd, true)
-    window.addEventListener('blur', onPaperPointerEnd)
+    window.addEventListener('keydown', onControlKey, true)
+    window.addEventListener('keyup', onControlKey, true)
     document.addEventListener('mouseleave', onLeave)
     return () => {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('pointerdown', onPaperPointerDown, true)
       window.removeEventListener('pointerup', onPaperPointerEnd, true)
       window.removeEventListener('pointercancel', onPaperPointerEnd, true)
-      window.removeEventListener('blur', onPaperPointerEnd)
+      window.removeEventListener('keydown', onControlKey, true)
+      window.removeEventListener('keyup', onControlKey, true)
       document.removeEventListener('mouseleave', onLeave)
       paperGestureRef.current = false
+      controlHeldRef.current = false
+      controlThroughRef.current = false
+      gestureBusyRef.current = false
+      document.documentElement.classList.remove('is-control-through')
       interactiveRef.current = false
       window.penOverlay?.setInteractive(false)
+      window.penOverlay?.setControlThrough(false)
+      window.penOverlay?.setGesture(false)
     }
   }, [])
 

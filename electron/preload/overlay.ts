@@ -109,6 +109,19 @@ ipcRenderer.on(IPC_CHANNELS.overlaySoundState, (_event, value) => {
 })
 
 /**
+ * The shared Ctrl-through state. Buffered like the mute switch so a stage
+ * that subscribes after the load-time replay still sees the current value.
+ */
+let latestControlThrough = false
+const controlThroughListeners = new Set<(enabled: boolean) => void>()
+
+ipcRenderer.on(IPC_CHANNELS.overlayControlState, (_event, value) => {
+  if (typeof value !== 'boolean') return
+  latestControlThrough = value
+  for (const listener of controlThroughListeners) listener(value)
+})
+
+/**
  * A beast carried by another stage. `null` ends the carry; it is buffered
  * and replayed so a stage that finishes loading mid-drag still draws it.
  */
@@ -145,6 +158,20 @@ const api: PenOverlayApi = {
   },
   setInteractive(interactive: boolean): void {
     ipcRenderer.send(IPC_CHANNELS.overlayInteractive, interactive)
+  },
+  setControlThrough(enabled: boolean): void {
+    ipcRenderer.send(IPC_CHANNELS.overlayControlThrough, enabled)
+  },
+  setGesture(busy: boolean): void {
+    ipcRenderer.send(IPC_CHANNELS.overlayGesture, busy)
+  },
+  onControlThrough(listener: (enabled: boolean) => void): () => void {
+    controlThroughListeners.add(listener)
+    // Deliver the buffered state even if it landed before this subscription.
+    listener(latestControlThrough)
+    return () => {
+      controlThroughListeners.delete(listener)
+    }
   },
   openArchive(animalId: string): void {
     ipcRenderer.send(IPC_CHANNELS.overlayArchiveOpen, { animalId })

@@ -27,6 +27,20 @@ export const IPC_CHANNELS = {
   overlayRemoval: 'pen:overlay-removal',
   /** Overlay renderer → main process: pointer is/is not over an animal. */
   overlayInteractive: 'pen:overlay-interactive',
+  /**
+   * Overlay renderer → main process: this stage observed Ctrl being held or
+   * released. Pinned papers yield the pointer while it is held.
+   */
+  overlayControlThrough: 'pen:overlay-control-through',
+  /**
+   * Overlay renderer → main process: a paper/beast gesture currently owns
+   * the pointer, so Ctrl must not yield the stage mid-capture.
+   */
+  overlayGesture: 'pen:overlay-gesture',
+  /** Pasture renderer → main process: the pasture window observed Ctrl. */
+  controlThrough: 'pen:control-through',
+  /** Main process → overlay renderer: the shared Ctrl-through state. */
+  overlayControlState: 'pen:overlay-control-state',
   /** Overlay renderer → main process: open this animal's archive on screen. */
   overlayArchiveOpen: 'pen:overlay-archive-open',
   /** Overlay renderer → main process: close the on-screen archive. */
@@ -433,6 +447,12 @@ export interface PenDesktopApi {
   /** Keep the screen stages in sync with the pasture's mute switch. */
   setSoundEnabled(enabled: boolean): void
   /**
+   * Report whether Ctrl is held in the pasture window. While it is held, the
+   * stages that carry pinned papers yield the pointer so clicks reach the
+   * window below the paper.
+   */
+  setControlThrough(enabled: boolean): void
+  /**
    * Listen for the pasture window becoming visible or minimised/hidden. The
    * pasture's own voices stop while it is not visible; the screen stages are
    * independent and keep obeying only the mute switch.
@@ -446,6 +466,15 @@ export interface PenOverlayApi {
   /** Remove one beast from the stage (dismiss reminder / call it home). */
   removeBeast(removal: OverlayRemoval): void
   setInteractive(interactive: boolean): void
+  /**
+   * Report whether Ctrl is held on this stage. The main process combines it
+   * with the stage's gesture flag to decide whether to yield the pointer.
+   */
+  setControlThrough(enabled: boolean): void
+  /** Report a pointer-capturing paper/beast gesture on this stage. */
+  setGesture(busy: boolean): void
+  /** Listen for the shared Ctrl-through state (also replayed on load). */
+  onControlThrough(listener: (enabled: boolean) => void): () => void
   /** Ask the pasture renderer for an animal's archive, shown on screen. */
   openArchive(animalId: string): void
   /** Close the on-screen archive. */

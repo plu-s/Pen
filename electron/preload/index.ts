@@ -172,6 +172,9 @@ const api: PenDesktopApi = {
   setSoundEnabled(enabled: boolean): void {
     ipcRenderer.send(IPC_CHANNELS.soundState, enabled)
   },
+  setControlThrough(enabled: boolean): void {
+    ipcRenderer.send(IPC_CHANNELS.controlThrough, enabled)
+  },
   onWindowVisibility(listener: (visible: boolean) => void): () => void {
     windowVisibilityListeners.add(listener)
     // Deliver the buffered state even if the window event landed before the

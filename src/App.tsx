@@ -14,6 +14,23 @@ export default function App() {
     checkForUpdateNotice()
   }, [])
 
+  useEffect(() => {
+    // The pointer may be over a pinned paper while this window has focus.
+    // Report Ctrl from here so the stages can yield the paper to the window
+    // below even when the pointer itself never moves. Never preventDefault:
+    // Ctrl+F, Ctrl+Enter and copying keep working normally.
+    const report = (event: KeyboardEvent) => {
+      if (event.key !== 'Control' || event.repeat) return
+      window.penDesktop?.setControlThrough(event.type === 'keydown')
+    }
+    window.addEventListener('keydown', report, true)
+    window.addEventListener('keyup', report, true)
+    return () => {
+      window.removeEventListener('keydown', report, true)
+      window.removeEventListener('keyup', report, true)
+    }
+  }, [])
+
   return (
     <div className="app">
       {/* The window has no title bar, so this strip doubles as the window

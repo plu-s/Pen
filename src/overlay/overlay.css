@@ -396,3 +396,46 @@ body {
 .reminder-herd.is-journal-open .reminder-bubble {
   pointer-events: none;
 }
+
+/* ---------- Ctrl pass-through ---------- */
+
+/* Holding Ctrl turns pinned papers into windows onto whatever is beneath
+   them: the saved opacity and tucked toolbar stay exactly as they are, while
+   the main process yields the whole stage's pointer. The `html.` prefix and
+   the layer ancestor deliberately beat the hover / is-hovered forms above
+   (which restore opacity and reveal the toolbar). */
+html.is-control-through .journal-pinned-layer .journal-pinned-paper {
+  opacity: var(--journal-opacity, 1);
+  transition-duration: 0ms;
+  --paper-top-gap: 5px;
+  --paper-hem-inset: 4px;
+}
+
+html.is-control-through
+  .journal-pinned-layer
+  .journal-pinned-paper
+  .journal-bar-slot {
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+/* A paper that is being edited keeps its visible, opaque edit state — Ctrl is
+   also its Ctrl+Enter modifier — and takes precedence over the tuck above. */
+html.is-control-through
+  .journal-pinned-layer
+  .journal-pinned-paper:focus-within {
+  opacity: 1;
+  --paper-top-gap: 22px;
+  --paper-hem-inset: 7px;
+}
+
+html.is-control-through
+  .journal-pinned-layer
+  .journal-pinned-paper:focus-within
+  .journal-bar-slot {
+  height: var(--journal-bar-height, auto);
+  opacity: 1;
+  pointer-events: auto;
+}
