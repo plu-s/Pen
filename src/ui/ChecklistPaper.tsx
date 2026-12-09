@@ -16,6 +16,7 @@ import {
 import {
   deleteItem,
   insertSiblingAfter,
+  moveItemWithinLevel,
   newChecklistItem,
   setItemText,
   shiftItemLevel,
@@ -39,6 +40,8 @@ type CaretTarget = number | 'end'
 interface PendingFocus {
   id: string
   caret: CaretTarget
+  /** Keep a full selection when the field already has one (row moves). */
+  selectionEnd?: number
 }
 
 /** A press that drifts farther than this is a text selection, not a click. */
@@ -78,8 +81,9 @@ function caretOffsetFromPoint(
  * The rendered checklist on the animal's paper. Rows rest as plain text so a
  * single mouse drag can select (and copy) text across several items; a click
  * on a row swaps it back to an editable field. Rows are edited in place;
- * Tab/Shift+Tab nest and unnest, Enter adds the next sibling, and an empty
- * row yields to Backspace. There is no markdown source anywhere.
+ * Tab/Shift+Tab nest and unnest, Alt+↑/↓ reorder a row among its siblings,
+ * Enter adds the next sibling, and an empty row yields to Backspace. There is
+ * no markdown source anywhere.
  */
 export const ChecklistPaper = forwardRef<
   ChecklistPaperHandle,
@@ -144,8 +148,12 @@ export const ChecklistPaper = forwardRef<
       pending.caret === 'end'
         ? input.value.length
         : Math.min(pending.caret, input.value.length)
+    const selectionEnd =
+      pending.selectionEnd === undefined
+        ? position
+        : Math.min(pending.selectionEnd, input.value.length)
     input.focus()
-    input.setSelectionRange(position, position)
+    input.setSelectionRange(position, selectionEnd)
   }, [items, editingId, onChange])
 
   const handleKeyDown = (
@@ -183,6 +191,35 @@ export const ChecklistPaper = forwardRef<
         return
       }
       event.preventDefault()
+      onChange(next)
+      return
+    }
+    if (
+      event.altKey &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+    ) {
+      // Alt+↑/↓ reorders the row (and its descendants) among its own
+      // siblings. The level never changes, so it cannot cross a parent
+      // boundary; with no sibling in that direction it is a quiet no-op.
+      // Swallow the keys either way: on macOS Alt+↑/↓ would otherwise jump
+      // the caret to the ends of the field while the row stays put.
+      event.preventDefault()
+      const next = moveItemWithinLevel(
+        items,
+        item.id,
+        event.key === 'ArrowUp' ? -1 : 1,
+      )
+      if (next === items) return
+      // The row is still the one being edited; give its field its caret (or
+      // selection) back once the keyed rows have been reordered.
+      pendingFocusRef.current = {
+        id: item.id,
+        caret: event.currentTarget.selectionStart,
+        selectionEnd: event.currentTarget.selectionEnd,
+      }
       onChange(next)
       return
     }

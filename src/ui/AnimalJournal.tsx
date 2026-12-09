@@ -265,7 +265,7 @@ export function AnimalJournal() {
             role="dialog"
             aria-modal="true"
             aria-label={`${found.animal.title || '无题'} 的档案`}
-            aria-keyshortcuts="Control+Enter Meta+Enter"
+            aria-keyshortcuts="Control+Enter Meta+Enter Alt+ArrowUp Alt+ArrowDown"
             style={sizeStyle}
             initial={{ opacity: 0, y: 24, scale: 0.97, rotate: -0.4 }}
             animate={{ opacity: 1, y: 0, scale: 1, rotate: -0.35 }}

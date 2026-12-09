@@ -6,6 +6,7 @@ import {
 import {
   deleteItem,
   insertSiblingAfter,
+  moveItemWithinLevel,
   newChecklistItem,
   setItemText,
   shiftItemLevel,
@@ -211,6 +212,79 @@ describe('checklist operations', () => {
     expect(shiftItemLevel(items, 'a', -1)).toBe(items)
   })
 
+  it('swaps top-level neighbours without moving their levels', () => {
+    const items = [make('a'), make('b'), make('c')]
+    const up = moveItemWithinLevel(items, 'b', -1)
+    expect(ids(up)).toEqual(['b', 'a', 'c'])
+    expect(levels(up)).toEqual([0, 0, 0])
+    expect(ids(moveItemWithinLevel(items, 'b', 1))).toEqual(['a', 'c', 'b'])
+  })
+
+  it('moves a parent together with its whole subtree', () => {
+    const items = [
+      make('a'),
+      make('a1', 1),
+      make('a11', 2),
+      make('b'),
+      make('b1', 1),
+    ]
+    const down = moveItemWithinLevel(items, 'a', 1)
+    expect(ids(down)).toEqual(['b', 'b1', 'a', 'a1', 'a11'])
+    expect(levels(down)).toEqual([0, 1, 0, 1, 2])
+    const backUp = moveItemWithinLevel(down, 'a', -1)
+    expect(ids(backUp)).toEqual(['a', 'a1', 'a11', 'b', 'b1'])
+    expect(levels(backUp)).toEqual([0, 1, 2, 0, 1])
+  })
+
+  it('moves a child only among its own siblings', () => {
+    const items = [
+      make('a'),
+      make('a1', 1),
+      make('a2', 1),
+      make('a3', 1),
+      make('b'),
+      make('b1', 1),
+    ]
+    expect(ids(moveItemWithinLevel(items, 'a2', -1))).toEqual([
+      'a', 'a2', 'a1', 'a3', 'b', 'b1',
+    ])
+    expect(ids(moveItemWithinLevel(items, 'a2', 1))).toEqual([
+      'a', 'a1', 'a3', 'a2', 'b', 'b1',
+    ])
+    // The last child of 'a' never jumps the parent boundary into 'b' family.
+    expect(moveItemWithinLevel(items, 'a3', 1)).toBe(items)
+    // The first child of 'b' never jumps up into another parent's family.
+    expect(moveItemWithinLevel(items, 'b1', -1)).toBe(items)
+  })
+
+  it('keeps deep siblings together when one of them moves', () => {
+    const items = [
+      make('p'),
+      make('a', 1),
+      make('a1', 2),
+      make('a2', 2),
+      make('b'),
+      make('b1', 1),
+    ]
+    const next = moveItemWithinLevel(items, 'a2', -1)
+    expect(ids(next)).toEqual(['p', 'a', 'a2', 'a1', 'b', 'b1'])
+    expect(levels(next)).toEqual([0, 1, 2, 2, 0, 1])
+  })
+
+  it('cannot move a first or last child past its parent', () => {
+    const items = [make('a'), make('a1', 1), make('a2', 1), make('b')]
+    expect(moveItemWithinLevel(items, 'a1', -1)).toBe(items)
+    expect(moveItemWithinLevel(items, 'a2', 1)).toBe(items)
+    expect(moveItemWithinLevel(items, 'a', -1)).toBe(items)
+    expect(moveItemWithinLevel(items, 'b', 1)).toBe(items)
+  })
+
+  it('ignores an unknown row and a zero move', () => {
+    const items = [make('a'), make('b')]
+    expect(moveItemWithinLevel(items, 'missing', -1)).toBe(items)
+    expect(moveItemWithinLevel(items, 'a', 0)).toBe(items)
+  })
+
   it('exhaustively deletes, indents and outdents every legal 5-row layout', () => {
     /** Every well-formed level layout: first row top, each at most one deeper. */
     const layouts: number[][] = []
@@ -279,6 +353,98 @@ describe('checklist operations', () => {
           })
           expect(wellFormed(next)).toBe(true)
         }
+      }
+    }
+  })
+
+  it('exhaustively reorders every legal 5-row layout as sibling swaps only', () => {
+    const layouts: number[][] = []
+    const build = (prefix: number[]): void => {
+      if (prefix.length === 5) {
+        layouts.push(prefix.slice())
+        return
+      }
+      const deepest =
+        prefix.length === 0 ? 0 : Math.min(2, prefix[prefix.length - 1] + 1)
+      for (let level = 0; level <= deepest; level += 1) {
+        build([...prefix, level])
+      }
+    }
+    build([])
+
+    const wellFormed = (items: ChecklistItem[]): boolean =>
+      items.every(
+        (item, index) =>
+          item.level >= 0 &&
+          item.level <= 2 &&
+          (index === 0 ? item.level === 0 : item.level <= items[index - 1].level + 1),
+      )
+
+    /** Rows after index whose level exceeds the row's own (its subtree). */
+    const subtreeOf = (levels: number[], index: number): number => {
+      let end = index + 1
+      while (end < levels.length && levels[end] > levels[index]) end += 1
+      return end
+    }
+
+    for (const layout of layouts) {
+      const rows = layout.map((level, i) => make(`r${i}`, level))
+      const levelsById = new Map(rows.map((row) => [row.id, row.level]))
+      for (let index = 0; index < layout.length; index += 1) {
+        const level = layout[index]
+        const end = subtreeOf(layout, index)
+        const movedIds = rows.slice(index, end).map((row) => row.id)
+
+        // Up: only a previous same-level sibling unlocks a move.
+        let previous = index - 1
+        while (previous >= 0 && layout[previous] > level) previous -= 1
+        const up = moveItemWithinLevel(rows, `r${index}`, -1)
+        if (previous >= 0 && layout[previous] === level) {
+          expect(up).not.toBe(rows)
+          // The moved subtree lands where the sibling stood, the sibling
+          // family follows it, and everything outside both is untouched.
+          expect(
+            up
+              .slice(previous, previous + movedIds.length)
+              .map((row) => row.id),
+          ).toEqual(movedIds)
+          expect(
+            up
+              .slice(previous + movedIds.length, end)
+              .map((row) => row.id),
+          ).toEqual(rows.slice(previous, index).map((row) => row.id))
+          expect(up.slice(0, previous)).toEqual(rows.slice(0, previous))
+          expect(up.slice(end)).toEqual(rows.slice(end))
+        } else {
+          expect(up).toBe(rows)
+        }
+        expect(wellFormed(up)).toBe(true)
+        up.forEach((row) => expect(row.level).toBe(levelsById.get(row.id)))
+
+        // Down: only a next same-level sibling unlocks a move.
+        const hasNext = end < layout.length && layout[end] === level
+        const down = moveItemWithinLevel(rows, `r${index}`, 1)
+        if (hasNext) {
+          const nextEnd = subtreeOf(layout, end)
+          const nextIds = rows.slice(end, nextEnd).map((row) => row.id)
+          expect(down).not.toBe(rows)
+          expect(
+            down
+              .slice(index, index + nextIds.length)
+              .map((row) => row.id),
+          ).toEqual(nextIds)
+          expect(
+            down
+              .slice(index + nextIds.length, nextEnd)
+              .map((row) => row.id),
+          ).toEqual(movedIds)
+          expect(down.slice(0, index)).toEqual(rows.slice(0, index))
+          expect(down.slice(nextEnd)).toEqual(rows.slice(nextEnd))
+        } else {
+          expect(down).toBe(rows)
+        }
+        expect(wellFormed(down)).toBe(true)
+        down.forEach((row) => expect(row.level).toBe(levelsById.get(row.id)))
       }
     }
   })

@@ -171,3 +171,54 @@ export function shiftItemLevel(
     return candidate
   })
 }
+
+/**
+ * Move a row (together with its whole subtree) one position among its own
+ * siblings, i.e. the Alt+↑/↓ reorder.
+ *
+ * This is a pure reorder: no row's level changes and descendants travel with
+ * their parent, so the hierarchy stays well-formed. A row can only trade
+ * places with the neighbour at the same level. Reaching a shallower row (a
+ * parent boundary) or the end of the list means there is no sibling in that
+ * direction, and the same array is returned — the caller can treat that as
+ * "not possible".
+ */
+export function moveItemWithinLevel(
+  items: ChecklistItem[],
+  id: string,
+  delta: number,
+): ChecklistItem[] {
+  const index = items.findIndex((item) => item.id === id)
+  if (index < 0 || delta === 0) return items
+  const direction = Math.sign(delta)
+  const level = items[index].level
+  const end = subtreeEnd(items, index)
+
+  if (direction < 0) {
+    // The previous sibling is the nearest earlier row at this level; rows in
+    // between are deeper and belong to that sibling. A shallower row instead
+    // means this row is a first child, so it has nothing to swap with.
+    let sibling = index - 1
+    while (sibling >= 0 && items[sibling].level > level) sibling -= 1
+    if (sibling < 0 || items[sibling].level !== level) return items
+    // The sibling's subtree always runs through to this row, so the two
+    // blocks are [sibling, index) and [index, end).
+    return [
+      ...items.slice(0, sibling),
+      ...items.slice(index, end),
+      ...items.slice(sibling, index),
+      ...items.slice(end),
+    ]
+  }
+
+  // Past this subtree the next row is either a same-level sibling or a
+  // shallower parent boundary; the latter means this row is a last child.
+  if (end >= items.length || items[end].level !== level) return items
+  const nextEnd = subtreeEnd(items, end)
+  return [
+    ...items.slice(0, index),
+    ...items.slice(end, nextEnd),
+    ...items.slice(index, end),
+    ...items.slice(nextEnd),
+  ]
+}
