@@ -29,7 +29,6 @@ export function ConfirmSheet() {
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 400, damping: 30 }}
           >
-            <span className="confirm-tear" aria-hidden="true" />
             <h2 style={{ fontFamily: '"KaiTi", serif' }}>{confirm.title}</h2>
             <p>{confirm.message}</p>
             <div className="confirm-actions">

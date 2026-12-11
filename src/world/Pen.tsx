@@ -36,6 +36,10 @@ export const PenView = memo(function PenView({
   const setPenMenu = useFieldStore((state) => state.setPenMenu)
   const focusPen = useFieldStore((state) => state.focusPen)
   const addAnimal = useFieldStore((state) => state.requestAddAnimal)
+  const isDropTarget = useFieldStore(
+    (state) => state.dropTargetPenId === pen.id,
+  )
+  const arrivalSpawns = useFieldStore((state) => state.arrivalSpawns)
 
   const radius = useAnimatedNumber(penRadius(pen), 120, 20)
   const geometry = useMemo(() => {
@@ -135,7 +139,7 @@ export const PenView = memo(function PenView({
     <motion.div
       className={`pen ${focused ? 'is-focused' : ''} ${
         dimmed ? 'is-dimmed' : ''
-      }`}
+      } ${isDropTarget ? 'is-drop-target' : ''}`}
       initial={false}
       animate={{ x: pen.x, y: pen.y }}
       transition={{ type: 'spring', stiffness: 110, damping: 22 }}
@@ -414,6 +418,7 @@ export const PenView = memo(function PenView({
               animal={animal}
               inner={geometry.inner}
               herd={herdRef.current}
+              arrivalSpawn={arrivalSpawns[animal.id]}
             />
           ))}
         </div>

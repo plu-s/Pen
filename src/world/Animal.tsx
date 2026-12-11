@@ -21,6 +21,7 @@ import {
   type Point,
 } from './geometry'
 import { cameraMotion } from './cameraMotion'
+import { penAtWorldPoint } from './dropTarget'
 import { CowArt, HorseArt } from './AnimalArt'
 
 interface Agent {
@@ -127,6 +128,20 @@ function pickTarget(inner: Point[], random: () => number): Point {
   return randomRoomyPointInPolygon(inner, random, TARGET_CLEARANCE)
 }
 
+/**
+ * A drop point can land on the fence ring, outside the walkable inner shape.
+ * Pull it toward the pen centre until it is inside, so a beast that changes
+ * pens still appears where it was let go instead of somewhere random.
+ */
+function fitSpawnToInner(point: Point, inner: Point[]): Point | null {
+  let candidate = { ...point }
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    if (pointInPolygon(candidate, inner)) return candidate
+    candidate = { x: candidate.x * 0.9, y: candidate.y * 0.9 }
+  }
+  return pointInPolygon(candidate, inner) ? candidate : null
+}
+
 function pickNearbyTarget(
   current: Agent,
   inner: Point[],
@@ -174,6 +189,8 @@ interface AnimalViewProps {
   animal: Animal
   inner: Point[]
   herd: Map<string, HerdMate>
+  /** Drop point in this pen's coordinates, for a beast that just moved in. */
+  arrivalSpawn?: Point
 }
 
 type AnimalMode = 'walk' | 'graze' | 'idle' | 'rest'
@@ -183,6 +200,7 @@ export const AnimalView = memo(function AnimalView({
   animal,
   inner,
   herd,
+  arrivalSpawn,
 }: AnimalViewProps) {
   const inJournal = useFieldStore(
     (state) => state.journalAnimalId === animal.id,
@@ -192,6 +210,14 @@ export const AnimalView = memo(function AnimalView({
   const setAnimalTemper = useFieldStore((state) => state.setAnimalTemper)
   const selectAnimal = useFieldStore((state) => state.selectAnimal)
   const releaseAnimal = useFieldStore((state) => state.releaseAnimal)
+  const moveAnimal = useFieldStore((state) => state.moveAnimal)
+  const setDropTargetPen = useFieldStore((state) => state.setDropTargetPen)
+  const requestDeleteAnimal = useFieldStore(
+    (state) => state.requestDeleteAnimal,
+  )
+  const clearArrivalSpawn = useFieldStore(
+    (state) => state.clearArrivalSpawn,
+  )
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const flipRef = useRef<HTMLDivElement>(null)
@@ -257,7 +283,10 @@ export const AnimalView = memo(function AnimalView({
 
   if (!agentRef.current) {
     const random = mulberry32((pen.seed ^ animal.seed ^ 0x51ed) >>> 0)
-    const spawn = randomPointInPolygon(inner, random)
+    const arrival = arrivalSpawn
+      ? fitSpawnToInner(arrivalSpawn, inner)
+      : null
+    const spawn = arrival ?? randomPointInPolygon(inner, random)
     agentRef.current = {
       x: spawn.x,
       y: spawn.y,
@@ -290,6 +319,13 @@ export const AnimalView = memo(function AnimalView({
       herd.delete(animal.id)
     }
   }, [animal.id, herd, agent])
+
+  // The drop point is used once; leaving it in the store would teleport the
+  // animal back to it if this view ever remounts without another move.
+  useEffect(() => {
+    if (!arrivalSpawn) return
+    clearArrivalSpawn(animal.id)
+  }, [animal.id, arrivalSpawn, clearArrivalSpawn])
 
   useEffect(() => {
     let frame = 0
@@ -681,9 +717,47 @@ export const AnimalView = memo(function AnimalView({
   }
 
   /**
-   * Carry an animal with the pointer. Crossing the window edge is the release
-   * gesture: the beast is put out on the screen where it was dropped. A drag
-   * that ends inside the window (or is cancelled) simply walks back home.
+   * Convert a client point to world coordinates using the live world
+   * transform. The world element is translated and scaled by the camera, so
+   * its rect already reflects both.
+   */
+  const worldPointAt = (clientX: number, clientY: number): Point | null => {
+    const world = wrapRef.current?.closest('.world') as HTMLElement | null
+    if (!world) return null
+    const rect = world.getBoundingClientRect()
+    const zoom = cameraMotion.zoom > 0.05 ? cameraMotion.zoom : 1
+    return {
+      x: (clientX - rect.left) / zoom,
+      y: (clientY - rect.top) / zoom,
+    }
+  }
+
+  /**
+   * Light up the pen under the pointer when it is a *different* pen: that is
+   * where the beast would move if released now. Pasture (or the home pen)
+   * clears the highlight.
+   */
+  const updateDropTarget = (point: DragPoint) => {
+    const state = useFieldStore.getState()
+    const world = isOutsideAppWindow(point)
+      ? null
+      : worldPointAt(point.clientX, point.clientY)
+    if (!world) {
+      setDropTargetPen(null)
+      return
+    }
+    const exclude = state.draftPenId
+      ? [state.draftPenId, pen.id]
+      : [pen.id]
+    const target = penAtWorldPoint(state.pens, world, exclude)
+    setDropTargetPen(target?.id ?? null)
+  }
+
+  /**
+   * Carry an animal with the pointer. Releasing over another pen moves it
+   * there; releasing just outside every pen on the open pasture asks to drive
+   * it away. Crossing the window edge still releases it onto the screen, and
+   * a drag that ends at home (or is cancelled) simply walks back.
    */
   const handleAnimalPointerMove = (
     event: ReactPointerEvent<HTMLDivElement>,
@@ -733,6 +807,7 @@ export const AnimalView = memo(function AnimalView({
     current.vx = 0
     current.vy = 0
     if (Math.abs(dx) > 1) current.facing = dx >= 0 ? 1 : -1
+    updateDropTarget(event)
     sendDragPreview(event, current.facing)
   }
 
@@ -746,6 +821,7 @@ export const AnimalView = memo(function AnimalView({
     dragStartRef.current = null
     pressRef.current = null
     draggingRef.current = false
+    setDropTargetPen(null)
     if (wasDragging) {
       // Last pose at the release point, then hand the animal to the normal
       // released view (the overlay copy lingers briefly to cross-fade).
@@ -779,23 +855,48 @@ export const AnimalView = memo(function AnimalView({
       current.stall = 0
     }
     if (!wasDragging || cancelled) return
-    if (!isOutsideAppWindow(event)) return
-    const released = releaseAnimal(
-      pen.id,
-      animal.id,
-      // Continue from the preview's centre, not the raw cursor, so the
-      // hand-off does not jump by the grab offset.
-      previewSetup
-        ? {
-            x: event.screenX + previewSetup.offsetX,
-            y: event.screenY + previewSetup.offsetY,
-          }
-        : { x: event.screenX, y: event.screenY },
-    )
-    // Leave the pen without a visible flash. ReminderController owns this
-    // class from the next view snapshot on and will drop it again if the
-    // stage cannot draw the beast (the 100-beast limit).
-    if (released) wrapRef.current?.classList.add('is-reminding')
+    if (isOutsideAppWindow(event)) {
+      const released = releaseAnimal(
+        pen.id,
+        animal.id,
+        // Continue from the preview's centre, not the raw cursor, so the
+        // hand-off does not jump by the grab offset.
+        previewSetup
+          ? {
+              x: event.screenX + previewSetup.offsetX,
+              y: event.screenY + previewSetup.offsetY,
+            }
+          : { x: event.screenX, y: event.screenY },
+      )
+      // Leave the pen without a visible flash. ReminderController owns this
+      // class from the next view snapshot on and will drop it again if the
+      // stage cannot draw the beast (the 100-beast limit).
+      if (released) wrapRef.current?.classList.add('is-reminding')
+      return
+    }
+
+    const world = worldPointAt(event.clientX, event.clientY)
+    if (!world) return
+    const state = useFieldStore.getState()
+    // An unnamed beast is still a draft; closing its paper already drops it.
+    if (animal.id === state.draftAnimalId) return
+    // The home pen is part of this lookup: dropping inside it is simply a
+    // cancelled move, while a null result means the open pasture.
+    const exclude = state.draftPenId ? [state.draftPenId] : []
+    const target = penAtWorldPoint(state.pens, world, exclude)
+    if (target && target.id !== pen.id) {
+      // Adjust the beast's ownership; the arrival point is the drop in the
+      // target pen's local coordinates so it does not teleport on remount.
+      moveAnimal(pen.id, animal.id, target.id, {
+        x: world.x - target.x,
+        y: world.y - target.y,
+      })
+      return
+    }
+    if (!target) {
+      // Released on the open pasture: ask before driving it out for good.
+      requestDeleteAnimal(pen.id, animal.id)
+    }
   }
 
   const endTemperHold = (event: ReactPointerEvent<HTMLDivElement>) => {

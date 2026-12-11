@@ -69,6 +69,17 @@ export interface FieldStore {
   grazingAnimalIds: string[]
   /** Screen coordinates where each released animal was dropped. */
   grazingSpawns: Record<string, { x: number; y: number }>
+  /**
+   * The pen a carried animal would join if dropped right now. Purely visual:
+   * it drives the landing-zone highlight while a drag is over another pen.
+   */
+  dropTargetPenId: string | null
+  /**
+   * One-shot local spawns for animals that just changed pens, in the new
+   * pen's coordinates. Transient like grazing state: never persisted, and
+   * consumed by the animal when it mounts in its new pen.
+   */
+  arrivalSpawns: Record<string, { x: number; y: number }>
 
   createPen: (x: number, y: number) => void
   renamePen: (id: string, name: string) => void
@@ -84,6 +95,20 @@ export interface FieldStore {
   ) => boolean
   /** Call one animal back from the screen into its pen. */
   recallAnimal: (animalId: string) => void
+  /**
+   * Move one animal from one pen to another. `spawn` is the drop point in the
+   * target pen's local coordinates, so the animal lands where it was let go.
+   */
+  moveAnimal: (
+    fromPenId: string,
+    animalId: string,
+    toPenId: string,
+    spawn?: { x: number; y: number } | null,
+  ) => boolean
+  /** Highlight the pen a carried animal would drop into. */
+  setDropTargetPen: (id: string | null) => void
+  /** Drop the one-shot arrival spawn once the animal has used it. */
+  clearArrivalSpawn: (animalId: string) => void
   addAnimal: (penId: string) => void
   requestAddAnimal: (penId: string) => void
   updateAnimal: (
@@ -200,6 +225,21 @@ function retainGrazing(
   return { grazingAnimalIds, grazingSpawns: nextSpawns }
 }
 
+/**
+ * Drop arrival spawns belonging to animals that no longer exist, mirroring
+ * {@link retainGrazing}: the map is transient and must not keep stale ids.
+ */
+function retainArrivalSpawns(
+  pens: Pen[],
+  spawns: Record<string, { x: number; y: number }>,
+): Record<string, { x: number; y: number }> {
+  const next: Record<string, { x: number; y: number }> = {}
+  for (const [id, spawn] of Object.entries(spawns)) {
+    if (pensContainAnimal(pens, id)) next[id] = spawn
+  }
+  return next
+}
+
 let noticeSeq = 0
 
 export const useFieldStore = create<FieldStore>()((set, get) => ({
@@ -220,6 +260,8 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
   notice: null,
   grazingAnimalIds: [],
   grazingSpawns: {},
+  dropTargetPenId: null,
+  arrivalSpawns: {},
 
       createPen: (x, y) => {
         const radius = DEFAULT_PEN_RADIUS
@@ -362,6 +404,64 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           grazingSpawns: spawns,
         })
         playCue('whoosh-in')
+      },
+
+      moveAnimal: (fromPenId, animalId, toPenId, spawn) => {
+        const state = get()
+        if (fromPenId === toPenId) return false
+        // Drafts are not part of the ranch yet: an unnamed pen has no home
+        // to offer, and an unnamed animal is discarded when its paper closes.
+        if (toPenId === state.draftPenId) return false
+        if (animalId === state.draftAnimalId) return false
+        const fromPen = state.pens.find((pen) => pen.id === fromPenId)
+        const animal = fromPen?.animals.find((item) => item.id === animalId)
+        const toPen = state.pens.find((pen) => pen.id === toPenId)
+        if (!fromPen || !animal || !toPen) return false
+        // A beast already grazing the screen is drawn by the overlay; it has
+        // no in-pen body to carry to another pen.
+        if (state.grazingAnimalIds.includes(animalId)) return false
+        const pens = state.pens.map((pen) => {
+          if (pen.id === fromPenId) {
+            return {
+              ...pen,
+              animals: pen.animals.filter((item) => item.id !== animalId),
+            }
+          }
+          if (pen.id === toPenId) {
+            return { ...pen, animals: [...pen.animals, animal] }
+          }
+          return pen
+        })
+        const arrivalSpawns = { ...state.arrivalSpawns }
+        if (spawn) arrivalSpawns[animalId] = { ...spawn }
+        else delete arrivalSpawns[animalId]
+        set({
+          pens,
+          arrivalSpawns,
+          dropTargetPenId: null,
+        })
+        playCue('pop')
+        return true
+      },
+
+      setDropTargetPen: (id) => {
+        const state = get()
+        const next =
+          id !== null &&
+          (id === state.draftPenId ||
+            !state.pens.some((pen) => pen.id === id))
+            ? null
+            : id
+        if (state.dropTargetPenId === next) return
+        set({ dropTargetPenId: next })
+      },
+
+      clearArrivalSpawn: (animalId) => {
+        const state = get()
+        if (!(animalId in state.arrivalSpawns)) return
+        const arrivalSpawns = { ...state.arrivalSpawns }
+        delete arrivalSpawns[animalId]
+        set({ arrivalSpawns })
       },
 
       addAnimal: (penId) => {
@@ -650,12 +750,13 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
         const animal = pen?.animals.find((item) => item.id === animalId)
         if (!pen || !animal) return
         set({
+          dropTargetPenId: null,
           confirm: {
             kind: 'delete-animal',
             penId,
             animalId,
             title: `赶走「${animal.title || '无题'}」？`,
-            message: '这头牛马会从圈里消失，无法找回。',
+            message: '把牛马拖到圈外的牧场空地上，就是要把它赶出牧场。这头牛马会离开，无法找回。',
             confirmLabel: '赶走这头牛马',
           },
         })
@@ -677,6 +778,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           draftAnimalId,
           grazingAnimalIds,
           grazingSpawns,
+          arrivalSpawns,
         } = get()
         if (!confirm) return
 
@@ -718,6 +820,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
                 : null,
             penMenuId: null,
             ...grazing,
+            arrivalSpawns: retainArrivalSpawns(nextPens, arrivalSpawns),
             draftPenId:
               draftPenId === confirm.penId ? null : draftPenId,
             editingPenId:
@@ -739,6 +842,7 @@ export const useFieldStore = create<FieldStore>()((set, get) => ({
           pens: nextPens,
           confirm: null,
           ...retainGrazing(nextPens, grazingAnimalIds, grazingSpawns),
+          arrivalSpawns: retainArrivalSpawns(nextPens, arrivalSpawns),
           journalAnimalId:
             journalAnimalId === confirm.animalId ? null : journalAnimalId,
           selectedAnimalId:

@@ -15,6 +15,15 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '3.6.0',
+    title: '拖动改圈与拖去牧场赶走',
+    items: [
+      '把一头牛马从牛马圈拖到另一个牛马圈，松开就成为那个圈的牛马；拖动时目标圈会用虚线亮起落点，松手后它落在放下的位置。',
+      '赶走不再藏在档案工具栏：把圈里的牛马拖到圈外的牧场空地松手，会先弹框确认；取消则它仍留在原圈。',
+      '确认弹框去掉了顶部的撕纸波浪边，改为干净的直边。',
+    ],
+  },
+  {
     version: '3.5.0',
     title: '草料同级排序、穿透预览与更紧凑的档案',
     items: [

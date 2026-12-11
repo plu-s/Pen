@@ -41,9 +41,6 @@ export function AnimalJournal() {
   const updateAnimal = useFieldStore((state) => state.updateAnimal)
   const setAnimalReminder = useFieldStore((state) => state.setAnimalReminder)
   const draftAnimalId = useFieldStore((state) => state.draftAnimalId)
-  const requestDeleteAnimal = useFieldStore(
-    (state) => state.requestDeleteAnimal,
-  )
 
   const found = journalAnimalId ? findAnimal(pens, journalAnimalId) : null
   const done = found ? isAnimalDone(found.animal) : false
@@ -338,14 +335,6 @@ export function AnimalJournal() {
                   <PinIcon />
                 </button>
               )}
-              <button
-                className="ink-danger journal-delete"
-                onClick={() =>
-                  requestDeleteAnimal(found.pen.id, found.animal.id)
-                }
-              >
-                赶走
-              </button>
               <button
                 className="journal-close"
                 aria-label="合上档案"

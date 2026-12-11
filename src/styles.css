@@ -821,6 +821,27 @@ textarea {
   z-index: 5;
 }
 
+/* Landing zone while a carried beast hovers over another pen. The fence
+   centre line doubles as a dashed halo; the tinted interior brightens a
+   little so the whole fence reads as the target. */
+.pen.is-drop-target .pen-tint {
+  fill: rgba(252, 244, 206, 0.3);
+  stroke: rgba(255, 249, 222, 0.9);
+  stroke-width: 2.4;
+  stroke-dasharray: 11 7;
+  animation: pen-drop-dash 1.1s linear infinite;
+}
+
+.pen.is-drop-target .fence-wood {
+  filter: drop-shadow(0 0 5px rgba(255, 242, 186, 0.85));
+}
+
+@keyframes pen-drop-dash {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+
 .pen-inner {
   position: absolute;
   left: 0;
@@ -2033,11 +2054,6 @@ textarea {
   stroke-linejoin: round;
 }
 
-.journal-delete {
-  flex: none;
-  font-size: 12px;
-}
-
 /* ---------- Journal reminder ---------- */
 
 .journal-reminder {
@@ -2553,46 +2569,6 @@ textarea {
   border-radius: 3px;
   box-shadow: 0 26px 60px rgba(25, 20, 10, 0.45),
     inset 0 0 40px rgba(160, 132, 88, 0.12);
-}
-
-.confirm-tear {
-  position: absolute;
-  top: -9px;
-  left: 0;
-  right: 0;
-  height: 14px;
-  background: #efe2c6;
-  clip-path: polygon(
-    0% 100%,
-    0% 40%,
-    3% 78%,
-    6% 28%,
-    9% 70%,
-    13% 22%,
-    17% 72%,
-    21% 30%,
-    25% 74%,
-    29% 26%,
-    33% 70%,
-    37% 30%,
-    41% 74%,
-    45% 24%,
-    49% 70%,
-    53% 30%,
-    57% 74%,
-    61% 26%,
-    65% 70%,
-    69% 30%,
-    73% 74%,
-    77% 24%,
-    81% 70%,
-    85% 30%,
-    89% 74%,
-    93% 26%,
-    97% 70%,
-    100% 40%,
-    100% 100%
-  );
 }
 
 .confirm-sheet h2 {
