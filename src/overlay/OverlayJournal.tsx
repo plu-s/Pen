@@ -17,6 +17,7 @@ import {
   JOURNAL_OPACITY_MAX,
   JOURNAL_OPACITY_MIN,
   JOURNAL_OPACITY_STEP,
+  JOURNAL_PINNED_MIN_HEIGHT,
 } from '@shared/ranch'
 import type { AnimalArchive, AnimalArchivePatch } from '@shared/protocol'
 import { clamp } from '../lib/random'
@@ -112,6 +113,9 @@ export function OverlayJournal({
     (storedSize
       ? { w: storedSize.width, h: storedSize.height }
       : null)
+  // The pinned paper's tighter gutters floor it 8px lower, still at exactly
+  // one visible checklist row of content.
+  const minHeight = pinned ? JOURNAL_PINNED_MIN_HEIGHT : JOURNAL_MIN_HEIGHT
 
   const checklistRef = useRef<ChecklistPaperHandle>(null)
   const titleRef = useRef<HTMLInputElement>(null)
@@ -298,9 +302,9 @@ export function OverlayJournal({
     ),
     h: clamp(
       size.h,
-      JOURNAL_MIN_HEIGHT,
+      minHeight,
       Math.max(
-        JOURNAL_MIN_HEIGHT,
+        minHeight,
         window.innerHeight - JOURNAL_STAGE_MARGIN,
       ),
     ),
@@ -397,9 +401,9 @@ export function OverlayJournal({
           ),
         ),
         height: Math.min(
-          Math.max(journalSize.h, JOURNAL_MIN_HEIGHT),
+          Math.max(journalSize.h, minHeight),
           Math.max(
-            JOURNAL_MIN_HEIGHT,
+            minHeight,
             viewport.h - JOURNAL_STAGE_MARGIN,
           ),
         ),

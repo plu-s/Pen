@@ -88,10 +88,23 @@ export const ANIMAL_ITEMS_MAX = 500
 export const ANIMAL_BUBBLE_ITEMS_MAX = 32
 /** Three levels including the top one: 0, 1 and 2. */
 export const CHECKLIST_MAX_LEVEL = 2
-/** A new archive opens at 360×420. Resizing may shrink it down to these
-    minima; the height floor keeps two checklist rows visible. */
+/**
+ * A new archive opens at 360×420. Resizing may shrink it down to these
+ * minima; the height floor leaves the content column exactly one visible
+ * checklist row: the 6px checklist top padding plus one 35px row. The
+ * checklist's bottom padding sits after the last row, so it scrolls below
+ * the viewport instead of revealing the next row. The numbers track the
+ * paper chrome in `styles.css`: 2px border, 38px paper gutters, and the
+ * 33px title band plus its 8px gap.
+ */
 export const JOURNAL_MIN_WIDTH = 360
-export const JOURNAL_MIN_HEIGHT = 160
+export const JOURNAL_MIN_HEIGHT = 122
+/**
+ * A pinned paper has tighter paper gutters (10px instead of 16px) and
+ * checklist padding (4px instead of 6px), so the same one-row content floor
+ * leaves the paper 8px shorter.
+ */
+export const JOURNAL_PINNED_MIN_HEIGHT = JOURNAL_MIN_HEIGHT - 8
 /**
  * A pinned paper may fade, but not below 20%: the user must still be able to
  * see where it is without hovering. The slider and the stored value both use
