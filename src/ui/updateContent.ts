@@ -15,6 +15,15 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '3.5.0',
+    title: '草料同级排序、穿透预览与更紧凑的档案',
+    items: [
+      '档案草料清单支持 Alt+↑/↓ 在同级内移动：子级随行、层级不变，移动后光标仍留在当前行。',
+      '按住 Ctrl 划过钉住的档案时，纸面临时淡到 20%，看清即将点击的底层窗口；正在编辑的档案保持不透明，松开 Ctrl 立即恢复。',
+      '档案可以缩得更小：高度最小到内容区正好一行草料（普通档案 360×122，钉住档案 360×114）。',
+    ],
+  },
+  {
     version: '3.4.0',
     title: '钉住档案收起标题时保留正常纸边',
     items: [
