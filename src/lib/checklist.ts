@@ -48,6 +48,39 @@ export interface ItemTextSpan {
   end: number
 }
 
+/** Spaces shown per nesting level when a copied selection crosses levels. */
+const COPY_LEVEL_SPACES = 4
+
+/** One row's selected text and its level, as read for a copy. */
+export interface CopiedRow {
+  text: string
+  level: number
+}
+
+/**
+ * Build the plain-text payload for a copy that spans several checklist rows.
+ *
+ * Rows on a single level copy exactly as they read. Once the selection
+ * crosses levels, every deeper row is pushed right four spaces per level
+ * (relative to the shallowest selected row), so pasting into any plain-text
+ * destination keeps the parent/child shape the paper shows by layout.
+ */
+export function formatCopiedRows(
+  rows: readonly CopiedRow[],
+  lineBreak = '\n',
+): string {
+  if (rows.length === 0) return ''
+  const shallowest = Math.min(...rows.map((row) => row.level))
+  const crossed = rows.some((row) => row.level !== rows[0].level)
+  return rows
+    .map((row) => {
+      if (!crossed) return row.text
+      const depth = Math.max(0, row.level - shallowest)
+      return ' '.repeat(depth * COPY_LEVEL_SPACES) + row.text
+    })
+    .join(lineBreak)
+}
+
 /**
  * Erase characters from one or more rows at once. This backs deleting a text
  * selection that spans several checklist items: rows only touched at an edge

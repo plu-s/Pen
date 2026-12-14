@@ -17,12 +17,14 @@ import {
 import {
   deleteItem,
   eraseItemText,
+  formatCopiedRows,
   insertSiblingAfter,
   moveItemWithinLevel,
   newChecklistItem,
   setItemText,
   shiftItemLevel,
   toggleItem,
+  type CopiedRow,
   type ItemTextSpan,
 } from '../lib/checklist'
 
@@ -115,12 +117,32 @@ function selectionSpanInNode(
 }
 
 /**
+ * The character range a document selection covers inside each read-only row
+ * it touches, keyed by item id and in no particular order.
+ */
+function selectedSpans(
+  items: readonly ChecklistItem[],
+  textRefs: ReadonlyMap<string, HTMLDivElement>,
+  range: Range,
+): Map<string, ItemTextSpan> {
+  const spans = new Map<string, ItemTextSpan>()
+  for (const item of items) {
+    const text = textRefs.get(item.id)?.firstChild
+    if (!text || text.nodeType !== Node.TEXT_NODE) continue
+    const span = selectionSpanInNode(range, text as Text)
+    if (span) spans.set(item.id, span)
+  }
+  return spans
+}
+
+/**
  * The rendered checklist on the animal's paper. Rows rest as plain text so a
- * single mouse drag can select (and copy) text across several items; a click
- * on a row swaps it back to an editable field. Rows are edited in place;
- * Tab/Shift+Tab nest and unnest, Alt+↑/↓ reorder a row among its siblings,
- * Enter adds the next sibling, and an empty row yields to Backspace. There is
- * no markdown source anywhere.
+ * single mouse drag can select (and copy) text across several items; a copied
+ * selection that crosses levels gains four spaces of indentation per level so
+ * the hierarchy survives pasting. A click on a row swaps it back to an
+ * editable field. Rows are edited in place; Tab/Shift+Tab nest and unnest,
+ * Alt+↑/↓ reorder a row among its siblings, Enter adds the next sibling, and
+ * an empty row yields to Backspace. There is no markdown source anywhere.
  */
 export const ChecklistPaper = forwardRef<
   ChecklistPaperHandle,
@@ -221,13 +243,7 @@ export const ChecklistPaper = forwardRef<
       }
       const range = selection.getRangeAt(0)
       if (!range.intersectsNode(root)) return
-      const spans = new Map<string, ItemTextSpan>()
-      for (const item of items) {
-        const text = textRefs.current.get(item.id)?.firstChild
-        if (!text || text.nodeType !== Node.TEXT_NODE) continue
-        const span = selectionSpanInNode(range, text as Text)
-        if (span) spans.set(item.id, span)
-      }
+      const spans = selectedSpans(items, textRefs.current, range)
       if (spans.size === 0) return
       event.preventDefault()
       selection.removeAllRanges()
@@ -240,6 +256,54 @@ export const ChecklistPaper = forwardRef<
     return () =>
       document.removeEventListener('keydown', onDeleteKey, true)
   }, [items, onChange])
+
+  // Copying a drag-selection that spans rows at different levels: the paper
+  // shows nesting only as indented layout, so the native copy would flatten
+  // it. Rebuild the text with four spaces per level difference; a selection
+  // that stays on one level (or touches a single row) copies natively.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const onCopy = (event: globalThis.ClipboardEvent) => {
+      if (event.defaultPrevented) return
+      const target = event.target
+      // A field keeps its own native copy behavior.
+      if (
+        target instanceof HTMLElement &&
+        target.closest('textarea, input, [contenteditable="true"]')
+      ) {
+        return
+      }
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        return
+      }
+      const range = selection.getRangeAt(0)
+      // Only take over a selection that lives entirely inside the checklist;
+      // one that reaches out (say, into the title) copies natively as a whole.
+      if (!root.contains(range.commonAncestorContainer)) return
+      const spans = selectedSpans(items, textRefs.current, range)
+      const rows: CopiedRow[] = []
+      for (const item of items) {
+        const span = spans.get(item.id)
+        if (!span) continue
+        rows.push({
+          text: item.text.slice(span.start, span.end),
+          level: item.level,
+        })
+      }
+      if (rows.length < 2) return
+      if (rows.every((row) => row.level === rows[0].level)) return
+      const clipboard = event.clipboardData
+      if (!clipboard) return
+      event.preventDefault()
+      clipboard.setData('text/plain', formatCopiedRows(rows))
+    }
+    // Copy fires on the focused element (often <body>), so listen on the
+    // document and check that the selection belongs to this checklist.
+    document.addEventListener('copy', onCopy, true)
+    return () => document.removeEventListener('copy', onCopy, true)
+  }, [items])
 
   const handleKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,

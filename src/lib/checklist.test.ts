@@ -6,6 +6,7 @@ import {
 import {
   deleteItem,
   eraseItemText,
+  formatCopiedRows,
   insertSiblingAfter,
   moveItemWithinLevel,
   newChecklistItem,
@@ -64,6 +65,49 @@ describe('checklist operations', () => {
     ])
     expect(eraseItemText(items, spans)[0].text).toBe('buy ')
     expect(eraseItemText(items, spans)).not.toBe(items)
+  })
+
+  it('copies same-level rows without indentation', () => {
+    expect(
+      formatCopiedRows([
+        { text: 'first', level: 1 },
+        { text: 'second', level: 1 },
+      ]),
+    ).toBe('first\nsecond')
+    expect(
+      formatCopiedRows(
+        [
+          { text: 'first', level: 1 },
+          { text: 'second', level: 1 },
+        ],
+        '\r\n',
+      ),
+    ).toBe('first\r\nsecond')
+  })
+
+  it('indents deeper rows four spaces per level when copying across levels', () => {
+    expect(
+      formatCopiedRows([
+        { text: 'parent', level: 0 },
+        { text: 'child', level: 1 },
+        { text: 'grandchild', level: 2 },
+        { text: 'sibling', level: 1 },
+      ]),
+    ).toBe('parent\n    child\n        grandchild\n    sibling')
+  })
+
+  it('indents relative to the shallowest row in the copied selection', () => {
+    expect(
+      formatCopiedRows([
+        { text: 'child', level: 1 },
+        { text: 'grandchild', level: 2 },
+      ]),
+    ).toBe('child\n    grandchild')
+  })
+
+  it('leaves a single row untouched even when it is deep', () => {
+    expect(formatCopiedRows([{ text: 'deep', level: 2 }])).toBe('deep')
+    expect(formatCopiedRows([])).toBe('')
   })
 
   it('erases a selection spanning several rows and drops emptied ones', () => {
