@@ -5,12 +5,14 @@ import {
 } from '@shared/ranch'
 import {
   deleteItem,
+  eraseItemText,
   insertSiblingAfter,
   moveItemWithinLevel,
   newChecklistItem,
   setItemText,
   shiftItemLevel,
   toggleItem,
+  type ItemTextSpan,
 } from './checklist'
 
 function make(
@@ -53,6 +55,101 @@ describe('checklist operations', () => {
     const toggled = toggleItem(items, 'a')
     expect(toggled[0].done).toBe(true)
     expect(toggleItem(items, 'b')).toBe(items)
+  })
+
+  it('erases one row\'s selected span and keeps the rest', () => {
+    const items = [make('a', 0, 'buy milk')]
+    const spans = new Map<string, ItemTextSpan>([
+      ['a', { start: 4, end: 8 }],
+    ])
+    expect(eraseItemText(items, spans)[0].text).toBe('buy ')
+    expect(eraseItemText(items, spans)).not.toBe(items)
+  })
+
+  it('erases a selection spanning several rows and drops emptied ones', () => {
+    const items = [
+      make('a', 0, 'first item'),
+      make('b', 1, 'second'),
+      make('c', 0, 'third'),
+    ]
+    // Selection starts mid-'a', covers 'b' whole, ends mid-'c'.
+    const spans = new Map<string, ItemTextSpan>([
+      ['a', { start: 6, end: 10 }],
+      ['b', { start: 0, end: 6 }],
+      ['c', { start: 0, end: 2 }],
+    ])
+    const next = eraseItemText(items, spans)
+    expect(ids(next)).toEqual(['a', 'c'])
+    expect(next.map((item) => item.text)).toEqual(['first ', 'ird'])
+    expect(levels(next)).toEqual([0, 0])
+  })
+
+  it('removing an emptied parent promotes its children', () => {
+    const items = [
+      make('a', 0, 'parent'),
+      make('b', 1, 'child'),
+      make('c', 2, 'grandchild'),
+      make('d', 0, 'next'),
+    ]
+    const next = eraseItemText(
+      items,
+      new Map([['a', { start: 0, end: 6 }]]),
+    )
+    expect(ids(next)).toEqual(['b', 'c', 'd'])
+    expect(levels(next)).toEqual([0, 1, 0])
+    expect(next.map((item) => item.text)).toEqual([
+      'child',
+      'grandchild',
+      'next',
+    ])
+  })
+
+  it('a partial row keeps its checked state', () => {
+    const items = [
+      make('a', 0, 'whole', true),
+      make('b', 0, 'partial', true),
+    ]
+    const spans = new Map<string, ItemTextSpan>([
+      ['a', { start: 0, end: 5 }],
+      ['b', { start: 0, end: 2 }],
+    ])
+    const next = eraseItemText(items, spans)
+    expect(ids(next)).toEqual(['b'])
+    expect(next[0]).toMatchObject({ text: 'rtial', done: true })
+  })
+
+  it('leaves one empty draft row when the only row is erased', () => {
+    const items = [make('a', 0, 'only', true)]
+    const next = eraseItemText(
+      items,
+      new Map([['a', { start: 0, end: 4 }]]),
+    )
+    expect(ids(next)).toEqual(['a'])
+    expect(next[0]).toMatchObject({ text: '', done: false })
+  })
+
+  it('clamps spans to the row and leaves untouched rows identical', () => {
+    const items = [
+      make('a', 0, 'abc'),
+      make('b', 0, 'keep'),
+      make('c', 0, ''),
+    ]
+    const spans = new Map<string, ItemTextSpan>([
+      ['a', { start: -4, end: 99 }],
+      ['b', { start: 2, end: 2 }],
+    ])
+    const next = eraseItemText(items, spans)
+    expect(ids(next)).toEqual(['b', 'c'])
+    expect(next[0]).toBe(items[1])
+    expect(next[1]).toBe(items[2])
+  })
+
+  it('returns the same array when nothing is erased', () => {
+    const items = [make('a', 0, 'abc')]
+    expect(eraseItemText(items, new Map())).toBe(items)
+    expect(
+      eraseItemText(items, new Map([['missing', { start: 0, end: 1 }]])),
+    ).toBe(items)
   })
 
   it('inserts a sibling after the whole subtree', () => {

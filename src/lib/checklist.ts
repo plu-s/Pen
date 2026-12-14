@@ -42,6 +42,58 @@ export function setItemText(
   return changed ? next : items
 }
 
+/** Character range `[start, end)` inside one row's text. */
+export interface ItemTextSpan {
+  start: number
+  end: number
+}
+
+/**
+ * Erase characters from one or more rows at once. This backs deleting a text
+ * selection that spans several checklist items: rows only touched at an edge
+ * keep whatever lay outside the selection, while a row the erase emptied is
+ * removed outright — a task with no text left is no longer a task. Removing
+ * a row promotes its descendants, exactly like Backspace on an empty row, and
+ * the last remaining row stays behind as the empty draft row.
+ */
+export function eraseItemText(
+  items: ChecklistItem[],
+  spans: ReadonlyMap<string, ItemTextSpan>,
+): ChecklistItem[] {
+  if (spans.size === 0) return items
+  let changed = false
+  const emptied: string[] = []
+  let next = items.map((item) => {
+    const span = spans.get(item.id)
+    if (!span) return item
+    const start = clamp(
+      Math.min(span.start, span.end),
+      0,
+      item.text.length,
+    )
+    const end = clamp(Math.max(span.start, span.end), 0, item.text.length)
+    if (end <= start) return item
+    const text = item.text.slice(0, start) + item.text.slice(end)
+    if (text === item.text) return item
+    changed = true
+    if (text.trim() === '') emptied.push(item.id)
+    return {
+      ...item,
+      text,
+      // An emptied row is a draft again, never a checked task.
+      done: text.trim() === '' ? false : item.done,
+    }
+  })
+  if (!changed) return items
+  // Rows the selection emptied leave the list rather than becoming blank
+  // lines. Sequential removals also cover a parent and child emptied
+  // together: each one promotes whatever still has text beneath it.
+  for (const id of emptied) {
+    next = deleteItem(next, id).items
+  }
+  return next
+}
+
 export function toggleItem(
   items: ChecklistItem[],
   id: string,

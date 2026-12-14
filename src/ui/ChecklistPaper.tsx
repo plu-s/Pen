@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -15,12 +16,14 @@ import {
 } from '@shared/ranch'
 import {
   deleteItem,
+  eraseItemText,
   insertSiblingAfter,
   moveItemWithinLevel,
   newChecklistItem,
   setItemText,
   shiftItemLevel,
   toggleItem,
+  type ItemTextSpan,
 } from '../lib/checklist'
 
 export interface ChecklistPaperHandle {
@@ -78,6 +81,40 @@ function caretOffsetFromPoint(
 }
 
 /**
+ * Intersect the document selection with one read-only row's text node.
+ * Returns the character range the selection covers inside that node, or
+ * null when the node lies wholly outside the selection.
+ */
+function selectionSpanInNode(
+  range: Range,
+  node: Text,
+): ItemTextSpan | null {
+  const length = node.data.length
+  if (length === 0 || !range.intersectsNode(node)) return null
+  const bounds = document.createRange()
+  bounds.selectNodeContents(node)
+  let start: number
+  if (range.compareBoundaryPoints(Range.START_TO_START, bounds) <= 0) {
+    start = 0
+  } else if (range.startContainer === node) {
+    start = Math.min(range.startOffset, length)
+  } else {
+    // The selection begins after this text but on an ancestor boundary;
+    // none of this row is selected.
+    return null
+  }
+  let end: number
+  if (range.compareBoundaryPoints(Range.END_TO_END, bounds) >= 0) {
+    end = length
+  } else if (range.endContainer === node) {
+    end = Math.min(range.endOffset, length)
+  } else {
+    return null
+  }
+  return end > start ? { start, end } : null
+}
+
+/**
  * The rendered checklist on the animal's paper. Rows rest as plain text so a
  * single mouse drag can select (and copy) text across several items; a click
  * on a row swaps it back to an editable field. Rows are edited in place;
@@ -90,6 +127,9 @@ export const ChecklistPaper = forwardRef<
   ChecklistPaperProps
 >(function ChecklistPaper({ items, onChange, onToggle }, ref) {
   const inputRefs = useRef(new Map<string, HTMLTextAreaElement>())
+  // Read-only rows: the elements whose text a cross-item selection covers.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const textRefs = useRef(new Map<string, HTMLDivElement>())
   // The one row that is currently an editable field. Every other row is
   // plain, selectable text — that is what lets selection span items.
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -155,6 +195,51 @@ export const ChecklistPaper = forwardRef<
     input.focus()
     input.setSelectionRange(position, selectionEnd)
   }, [items, editingId, onChange])
+
+  // Deleting a read-only selection that spans several items: the rows hold
+  // no focus, so the key lands on <body> and is caught here. Each selected
+  // row loses exactly the characters the selection covered; a row left with
+  // no text is removed, while partial rows keep their remainder.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const onDeleteKey = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key !== 'Backspace') return
+      const target = event.target
+      // A field handles its own selection natively.
+      if (
+        target instanceof HTMLElement &&
+        target.closest('textarea, input, [contenteditable="true"]')
+      ) {
+        return
+      }
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        return
+      }
+      const range = selection.getRangeAt(0)
+      if (!range.intersectsNode(root)) return
+      const spans = new Map<string, ItemTextSpan>()
+      for (const item of items) {
+        const text = textRefs.current.get(item.id)?.firstChild
+        if (!text || text.nodeType !== Node.TEXT_NODE) continue
+        const span = selectionSpanInNode(range, text as Text)
+        if (span) spans.set(item.id, span)
+      }
+      if (spans.size === 0) return
+      event.preventDefault()
+      selection.removeAllRanges()
+      const next = eraseItemText(items, spans)
+      if (next !== items) onChange(next)
+    }
+    // Capture phase: the key event never bubbles through the paper, so this
+    // listener must be on the document rather than the checklist container.
+    document.addEventListener('keydown', onDeleteKey, true)
+    return () =>
+      document.removeEventListener('keydown', onDeleteKey, true)
+  }, [items, onChange])
 
   const handleKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,
@@ -377,6 +462,10 @@ export const ChecklistPaper = forwardRef<
           />
         ) : (
           <div
+            ref={(element) => {
+              if (element) textRefs.current.set(item.id, element)
+              else textRefs.current.delete(item.id)
+            }}
             className="checklist-text"
             data-empty={empty ? 'true' : 'false'}
             data-placeholder={placeholder}
@@ -391,7 +480,12 @@ export const ChecklistPaper = forwardRef<
   })
 
   return (
-    <div className="journal-checklist" role="group" aria-label="草料清单">
+    <div
+      ref={rootRef}
+      className="journal-checklist"
+      role="group"
+      aria-label="草料清单"
+    >
       {rows}
     </div>
   )
