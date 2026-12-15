@@ -44,10 +44,11 @@ interface OverlayJournalProps {
   /** Pinned papers float over the desktop instead of capturing the screen. */
   pinned?: boolean
   /**
-   * Pinned only: true while the pointer is over the paper. The title/toolbar
-   * row hides while the paper is idle and comes back on hover.
+   * Pinned only: true after the user clicked the paper while the pointer was
+   * over it. The title/toolbar row hides while the paper is asleep and comes
+   * back only for a clicked paper.
    */
-  hovered?: boolean
+  revealed?: boolean
   /** Data already known before mounting, so mode switches never flash. */
   initialArchive?: AnimalArchive | null
   /** Skip the modal entry animation: this paper was already on screen. */
@@ -80,7 +81,7 @@ const JOURNAL_STAGE_MARGIN = 56
 export function OverlayJournal({
   animalId,
   pinned = false,
-  hovered = false,
+  revealed = false,
   initialArchive = null,
   restored = false,
   modalPosition = null,
@@ -528,8 +529,9 @@ export function OverlayJournal({
     </div>
   )
 
-  // The CSS variable, not an inline opacity, so hover can always override it.
-  // The measured title-band height feeds the idle slide of the sheet edge.
+  // The CSS variable, not an inline opacity, so the awake rule can always
+  // override it. The measured title-band height feeds the idle slide of the
+  // sheet edge.
   const pinnedPaperStyle = archive
     ? ({
         ...(sizeStyle ?? {}),
@@ -543,7 +545,7 @@ export function OverlayJournal({
   const paperClass = `journal${archive ? '' : ' journal-screen-notice'}${
     pinned ? ' journal-pinned-paper' : ''
   }${
-    pinned && archive && !hovered && !opacityOpen
+    pinned && archive && !revealed && !opacityOpen
       ? ' is-toolbar-hidden'
       : ''
   }${restored && !pinned ? ' is-restored' : ''}`

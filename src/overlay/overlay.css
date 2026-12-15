@@ -100,10 +100,10 @@ body {
    content: the title band (cloth, border, hem and shadow) moves away with the
    edge, so the area above it is fully transparent and clicks pass through,
    while the content column keeps its exact position and size. The edge keeps
-   its normal border, rounded corners, stitched hem and shadow. Hovering,
-   keyboard focus inside the row, or an active drag/resize slides the sheet
-   back up. The row stays in the DOM while hidden so Tab can still reach its
-   controls. */
+   its normal border, rounded corners, stitched hem and shadow. Clicking the
+   paper (`.is-awake`), keyboard focus inside the row, or an active
+   drag/resize slides the sheet back up. The row stays in the DOM while hidden
+   so Tab can still reach its controls. */
 html .journal-pinned-slot .journal-pinned-paper.is-toolbar-hidden {
   pointer-events: none;
 }
@@ -130,10 +130,10 @@ html .journal-pinned-slot .journal-pinned-paper.is-toolbar-hidden {
   transition: opacity 120ms ease;
 }
 
-/* Reveal rules come after the hidden rule: a class/`:hover` overlap must
-   resolve to the visible sheet. */
-.journal-pinned-slot.is-hovered .journal-pinned-paper > .journal-sheet,
-.journal-pinned-paper:hover > .journal-sheet,
+/* Reveal rules come after the hidden rule: a class/`:focus-within` overlap
+   must resolve to the visible sheet. Merely hovering never reveals a paper;
+   the pointerdown handler wakes it by adding `.is-awake` to its slot. */
+.journal-pinned-slot.is-awake .journal-pinned-paper > .journal-sheet,
 .journal-pinned-paper:has(.journal-bar-slot:focus-within) > .journal-sheet,
 .journal-pinned-slot.is-moving .journal-pinned-paper > .journal-sheet,
 .journal-pinned-paper.is-resizing > .journal-sheet {
@@ -141,8 +141,7 @@ html .journal-pinned-slot .journal-pinned-paper.is-toolbar-hidden {
   transition-duration: 80ms;
 }
 
-.journal-pinned-slot.is-hovered .journal-pinned-paper .journal-bar-slot,
-.journal-pinned-paper:hover .journal-bar-slot,
+.journal-pinned-slot.is-awake .journal-pinned-paper .journal-bar-slot,
 .journal-pinned-paper .journal-bar-slot:focus-within,
 .journal-pinned-slot.is-moving .journal-pinned-paper .journal-bar-slot,
 .journal-pinned-paper.is-resizing .journal-bar-slot {
@@ -293,16 +292,16 @@ html .journal-pinned-slot .journal-pinned-paper.is-toolbar-hidden {
   padding-bottom: 8px;
 }
 
-/* A pinned paper fades to its saved opacity while idle. Hover always wins:
-   reading or editing a paper never fights its transparency. The opacity lives
-   in a custom property so the hover rule can override it without !important. */
+/* A pinned paper fades to its saved opacity while asleep. A clicked paper
+   (`.is-awake`) is always opaque while the pointer stays on it: reading or
+   editing never fights its transparency. The opacity lives in a custom
+   property so the awake rule can override it without !important. */
 .journal-pinned-paper {
   opacity: var(--journal-opacity, 1);
   transition: opacity 180ms ease;
 }
 
-.journal-pinned-slot.is-hovered .journal-pinned-paper,
-.journal-pinned-paper:hover,
+.journal-pinned-slot.is-awake .journal-pinned-paper,
 .journal-pinned-paper:focus-within,
 .journal-pinned-slot.is-moving .journal-pinned-paper,
 .journal-pinned-paper.is-resizing {
@@ -499,7 +498,7 @@ html .journal-pinned-slot .journal-pinned-paper.is-toolbar-hidden {
 /* Holding Ctrl turns pinned papers into windows onto whatever is beneath
    them: the saved opacity and the tucked title band stay exactly as they are,
    while the main process yields the whole stage's pointer. The `html.` prefix
-   and the layer ancestor deliberately beat the hover / is-hovered forms above
+   and the layer ancestor deliberately beat the awake / is-awake forms above
    (which restore opacity and expand the sheet). */
 html.is-control-through .journal-pinned-layer .journal-pinned-paper {
   opacity: var(--journal-opacity, 1);
