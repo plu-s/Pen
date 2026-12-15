@@ -15,6 +15,15 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '3.7.0',
+    title: '跨事项擦除、缩进复制与方向键调整',
+    items: [
+      '草料清单支持拖选跨多条事项后按 Backspace 精确擦除：选区覆盖的文字一起删除，被擦空的事项直接删除并把子级提升一级，只剩一行时保留空行。',
+      '拖选跨层级的多行复制时，复制出的文字按每深一级 4 个空格缩进（相对选区里最浅的一行），粘贴到别处仍能看出父子关系。',
+      '档案里 ↑/↓ 改为在光标所在的一条草料内移动，文字折行时逐显示行切换；在事项之间切换改用 Ctrl+↑/↓（macOS 上 ⌘+↑/↓）。',
+    ],
+  },
+  {
     version: '3.6.0',
     title: '拖动改圈与拖去牧场赶走',
     items: [
