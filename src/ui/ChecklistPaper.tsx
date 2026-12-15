@@ -141,8 +141,10 @@ function selectedSpans(
  * selection that crosses levels gains four spaces of indentation per level so
  * the hierarchy survives pasting. A click on a row swaps it back to an
  * editable field. Rows are edited in place; Tab/Shift+Tab nest and unnest,
- * Alt+↑/↓ reorder a row among its siblings, Enter adds the next sibling, and
- * an empty row yields to Backspace. There is no markdown source anywhere.
+ * Alt+↑/↓ reorder a row among its siblings, Ctrl/Cmd+↑/↓ jump between rows,
+ * plain ↑/↓ stay inside the row and walk its wrapped lines, Enter adds the
+ * next sibling, and an empty row yields to Backspace. There is no markdown
+ * source anywhere.
  */
 export const ChecklistPaper = forwardRef<
   ChecklistPaperHandle,
@@ -380,22 +382,19 @@ export const ChecklistPaper = forwardRef<
       // already implements this natively, so leave the event untouched.
       return
     }
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      // Plain arrows move the selection between rows; Shift+Arrow keeps its
-      // usual text-selection meaning inside the current row.
-      if (
-        event.shiftKey ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey
-      ) {
-        return
-      }
+    if (
+      (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      // Ctrl/Cmd+↑/↓ jumps between items. Plain ↑/↓ are left to the field so
+      // the wrapped lines of one item move like any text area.
+      event.preventDefault()
       const index = items.findIndex((candidate) => candidate.id === item.id)
       const target =
         items[index + (event.key === 'ArrowUp' ? -1 : 1)]
       if (!target) return
-      event.preventDefault()
       beginEdit(target.id)
       return
     }

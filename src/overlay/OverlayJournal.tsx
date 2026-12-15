@@ -657,7 +657,7 @@ export function OverlayJournal({
           aria-label={
             archive ? `${archive.title || '无题'} 的档案` : '档案'
           }
-          aria-keyshortcuts="Control+Enter Meta+Enter Alt+ArrowUp Alt+ArrowDown"
+          aria-keyshortcuts="Control+Enter Meta+Enter Alt+ArrowUp Alt+ArrowDown Control+ArrowUp Control+ArrowDown Meta+ArrowUp Meta+ArrowDown"
           style={pinnedPaperStyle}
           {...(dragProps ?? {})}
         >
