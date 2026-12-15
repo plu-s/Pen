@@ -22,6 +22,9 @@ describe('version-difference releases', () => {
 
   it('only lists releases newer than the acknowledged version', () => {
     expect(
+      updateReleasesFor('3.7.1', '3.7.0').map((release) => release.version),
+    ).toEqual(['3.7.1'])
+    expect(
       updateReleasesFor('3.7.0', '3.6.0').map((release) => release.version),
     ).toEqual(['3.7.0'])
     expect(
@@ -43,7 +46,15 @@ describe('version-difference releases', () => {
     ).toEqual(['3.4.0', '3.3.0', '3.2.0'])
     expect(
       updateReleasesFor('4.0.0', null).map((release) => release.version),
-    ).toEqual(['3.7.0', '3.6.0', '3.5.0', '3.4.0', '3.3.0', '3.2.0'])
+    ).toEqual([
+      '3.7.1',
+      '3.7.0',
+      '3.6.0',
+      '3.5.0',
+      '3.4.0',
+      '3.3.0',
+      '3.2.0',
+    ])
   })
 
   it('falls back to the baseline for markers older than it', () => {

@@ -15,6 +15,15 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '3.7.1',
+    title: '钉住档案改为点击唤醒',
+    items: [
+      '钉在屏幕上的档案不再鼠标移入就恢复不透明并展开标题：只有鼠标移入并点一下纸面，它才醒来。',
+      '鼠标移出纸面后重新收起标题、回到保存的透明度，再移入也需要再点一下；在工具栏或清单里输入、拖动或缩放时保持展开。',
+      '按住 Ctrl 穿透时纸面保持安静；使用指南已同步更新。',
+    ],
+  },
+  {
     version: '3.7.0',
     title: '跨事项擦除、缩进复制与方向键调整',
     items: [
