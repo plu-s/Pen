@@ -15,6 +15,15 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '3.8.0',
+    title: '使用指南改版：操作按场景分组',
+    items: [
+      '使用指南删去「牧场上的几样东西」与「声音与小贴士」，常用操作按场景分为牧场与牛马圈、牛马、档案与草料、钉住的档案、全局五组。',
+      '草料清单的 Enter 新增、Tab 缩进与 Shift+Tab 取消缩进说明并入「档案与草料」组。',
+      '设置里的使用指南说明同步改为「上手步骤与常用操作」。',
+    ],
+  },
+  {
     version: '3.7.1',
     title: '钉住档案改为点击唤醒',
     items: [
