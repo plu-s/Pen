@@ -2,16 +2,12 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useFieldStore } from '../state/store'
 import {
   GUIDE_STEPS,
-  HELP_ACTIONS,
-  HELP_FACTS,
-  HELP_TIPS,
+  HELP_GROUPS,
 } from './guideContent'
 
 const SECTIONS = [
   { id: 'help-start', label: '上手' },
-  { id: 'help-things', label: '牧场' },
   { id: 'help-actions', label: '操作' },
-  { id: 'help-notes', label: '贴士' },
 ]
 
 export function HelpPage() {
@@ -95,42 +91,23 @@ export function HelpPage() {
                 </ol>
               </section>
 
-              <section id="help-things" className="help-section">
-                <h3>牧场上的几样东西</h3>
-                <dl className="help-facts">
-                  {HELP_FACTS.map((fact) => (
-                    <div key={fact.name}>
-                      <dt>{fact.name}</dt>
-                      <dd>{fact.text}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-
               <section id="help-actions" className="help-section">
                 <h3>常用操作</h3>
-                <table className="help-actions">
-                  <tbody>
-                    {HELP_ACTIONS.map((row) => (
-                      <tr key={row.action}>
-                        <td>{row.action}</td>
-                        <td>{row.result}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-
-              <section id="help-notes" className="help-section">
-                <h3>声音与小贴士</h3>
-                <p className="help-note">
-                  声音开关在右上角设置里：牧场里的风声、翻纸、木牌与牛马叫声，以及屏幕牛马的冒泡声，都可一键静音，选择会被记住；牧场窗口最小化后会自动静音，但屏幕牛马仍按这个开关的状态偶尔出声。
-                </p>
-                <ul className="help-tips">
-                  {HELP_TIPS.map((tip) => (
-                    <li key={tip}>{tip}</li>
-                  ))}
-                </ul>
+                {HELP_GROUPS.map((group) => (
+                  <div key={group.title} className="help-group">
+                    <h4>{group.title}</h4>
+                    <table className="help-actions">
+                      <tbody>
+                        {group.actions.map((row) => (
+                          <tr key={row.action}>
+                            <td>{row.action}</td>
+                            <td>{row.result}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
               </section>
             </div>
           </motion.div>

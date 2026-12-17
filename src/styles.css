@@ -2900,29 +2900,16 @@ textarea {
   color: #8a7757;
 }
 
-.help-facts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 22px;
-  margin: 0;
+.help-group + .help-group {
+  margin-top: 16px;
 }
 
-.help-facts div {
-  display: flex;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.help-facts dt {
-  flex: none;
+.help-group h4 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: 0.06em;
   color: #4f3f28;
-}
-
-.help-facts dd {
-  margin: 0;
-  color: #6f5d41;
 }
 
 .help-actions {
@@ -2949,25 +2936,6 @@ textarea {
 
 .help-actions td:last-child {
   color: #6f5d41;
-}
-
-.help-note {
-  margin: 0 0 10px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #6f5d41;
-}
-
-.help-tips {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 12px;
-  line-height: 1.75;
-  color: #6f5d41;
-}
-
-.help-tips li::marker {
-  color: #a5916f;
 }
 
 /* ---------- Version-difference notice ---------- */

@@ -85,7 +85,7 @@ export function SettingsSheet() {
             <div className="settings-row">
               <div className="settings-copy">
                 <strong>使用指南</strong>
-                <p>上手步骤、常用操作与小贴士。</p>
+                <p>上手步骤与常用操作。</p>
               </div>
               <button
                 type="button"
