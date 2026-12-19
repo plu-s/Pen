@@ -141,6 +141,9 @@ struct Inner {
     beast_display: HashMap<String, i64>,
     spawn_overrides: HashMap<String, SpawnPoint>,
     displays_cache: Vec<DisplayInfo>,
+    /// Set once the pasture window is closing; suppresses new stages and
+    /// rehoming while the stages are torn down.
+    closing: bool,
 }
 
 pub struct Host {
@@ -300,6 +303,9 @@ impl Host {
     fn ensure_stage(self: &Arc<Self>, display_id: i64) -> Option<String> {
         {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.closing {
+                return None;
+            }
             if let Some(stage) = inner.stages.get(&display_id) {
                 return Some(stage.label.clone());
             }
@@ -744,6 +750,12 @@ impl Host {
     fn rehome_beasts(self: &Arc<Self>, removed_display_id: i64) {
         if self.app().is_none() {
             return;
+        }
+        {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.closing {
+                return;
+            }
         }
         let Some(fallback_id) = self.cursor_display_id() else {
             return;
@@ -1768,8 +1780,20 @@ impl Host {
         self.set_global_control_through(value);
     }
 
-    pub fn shutdown(&self) {
+    /// Flush pending data and tear every stage window down. Called when the
+    /// pasture window is being destroyed: Tauri only exits once the last
+    /// window is gone, and a leftover stage would otherwise keep the process
+    /// (and the single-instance lock) alive with no visible main window.
+    pub fn shutdown(self: &Arc<Self>) {
         self.repository.flush_sync();
+        let display_ids: Vec<i64> = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.closing = true;
+            inner.stages.keys().copied().collect()
+        };
+        for display_id in display_ids {
+            self.destroy_stage_now(display_id);
+        }
     }
 
     pub fn main_window_visibility(&self, visible: bool) {

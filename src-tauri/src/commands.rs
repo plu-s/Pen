@@ -334,11 +334,15 @@ pub fn app_version(state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-pub fn close_main_window(window: WebviewWindow, state: State<'_, AppState>) {
+pub fn close_main_window(window: WebviewWindow, state: State<'_, AppState>, app: tauri::AppHandle) {
     if !is_main(&window) {
         return;
     }
     state.host.shutdown();
     let _ = window.destroy();
+    // The pasture window is the app's lifetime. Stage windows were destroyed
+    // above; exiting explicitly guarantees the process ends even if a stage
+    // is still tearing down.
+    app.exit(0);
 }
 

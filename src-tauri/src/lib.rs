@@ -62,10 +62,20 @@ pub fn run() {
     let host_for_setup = host.clone();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window(MAIN_LABEL) {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
+            match app.get_webview_window(MAIN_LABEL) {
+                Some(window) => {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                None => {
+                    // No pasture window: this instance is a zombie kept alive
+                    // by a stray window. Exit it so the new instance can run.
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.host.shutdown();
+                    }
+                    app.exit(0);
+                }
             }
         }))
         .manage(AppState {
@@ -151,9 +161,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
     let host_for_run = host.clone();
-    app.run(move |_app, event| {
-        if let tauri::RunEvent::Exit = event {
+    app.run(move |_app, event| match event {
+        tauri::RunEvent::Exit => host_for_run.shutdown(),
+        // A window was destroyed while others remain (e.g. the pasture window
+        // closed a moment before its stage finished tearing down). Flush the
+        // repository now; the explicit `app.exit(0)` in `close_main_window`
+        // ends the process.
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if label == MAIN_LABEL => {
             host_for_run.shutdown();
         }
+        _ => {}
     });
 }
