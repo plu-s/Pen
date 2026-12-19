@@ -67,7 +67,16 @@ function silenceStageSound(): void {
   }
 }
 
-if (typeof window !== 'undefined') {
+let stageSoundBridgeInitialized = false
+
+/**
+ * Wire the stage's audio to the overlay bridge. Called once after
+ * `window.penOverlay` is installed (it does not exist at module-evaluation
+ * time). Idempotent.
+ */
+export function initStageSoundBridge(): void {
+  if (stageSoundBridgeInitialized || typeof window === 'undefined') return
+  stageSoundBridgeInitialized = true
   window.penOverlay?.onSoundEnabled((enabled) => {
     soundEnabled = enabled
     if (!enabled) silenceStageSound()

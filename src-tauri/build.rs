@@ -1,0 +1,36 @@
+fn main() {
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "bootstrap",
+            "save_document",
+            "reminder_state",
+            "sound_state",
+            "control_through",
+            "drag_preview",
+            "archive_state",
+            "pin_archive",
+            "close_archive_from_pasture",
+            "window_minimize",
+            "window_toggle_maximize",
+            "window_start_drag",
+            "main_ready",
+            "window_visibility",
+            "app_version",
+            "close_main_window",
+            "overlay_interactive",
+            "overlay_gesture",
+            "overlay_control_through",
+            "overlay_removal",
+            "overlay_archive_open",
+            "overlay_archive_close",
+            "overlay_archive_pin",
+            "overlay_archive_unpin",
+            "overlay_archive_edit",
+            "overlay_carry",
+            "overlay_carry_drop",
+            "overlay_ready",
+            "overlay_pointer_channel",
+        ]),
+    ))
+    .expect("failed to run tauri build script");
+}

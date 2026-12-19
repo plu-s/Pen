@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-archive-open"
+description = "Enables the overlay_archive_open command without any pre-configured scope."
+commands.allow = ["overlay_archive_open"]
+
+[[permission]]
+identifier = "deny-overlay-archive-open"
+description = "Denies the overlay_archive_open command without any pre-configured scope."
+commands.deny = ["overlay_archive_open"]

@@ -758,8 +758,17 @@ export function playCue(cue: SoundCue): void {
   }
 }
 
-// Browsers only allow audio after a user gesture; unlock on the first one.
-if (typeof window !== 'undefined') {
+let soundBridgeInitialized = false
+
+/**
+ * Wire the pasture's audio to the host bridge. Called once after the desktop
+ * bridge is installed (the bridge is created asynchronously, so it cannot be
+ * subscribed at module-evaluation time). Idempotent.
+ */
+export function initSoundBridge(): void {
+  if (soundBridgeInitialized || typeof window === 'undefined') return
+  soundBridgeInitialized = true
+  // Browsers only allow audio after a user gesture; unlock on the first one.
   const unlock = () => {
     if (!unlocked) {
       unlocked = true
@@ -771,11 +780,12 @@ if (typeof window !== 'undefined') {
     passive: true,
   })
   window.addEventListener('keydown', unlock, { capture: true })
-  // The main process owns the real window visibility: `backgroundThrottling:
-  // false` also freezes the Page Visibility API, so `visibilitychange` never
-  // fires when the pasture is minimised. Only the pasture's own voices stop
-  // here; the screen stages keep their independent output and follow the mute
-  // switch alone.
+  // The host owns the real window visibility: `backgroundThrottling: false`
+  // also freezes the Page Visibility API, so `visibilitychange` never fires
+  // when the pasture is minimised. Only the pasture's own voices stop here;
+  // the screen stages keep their independent output and follow the mute
+  // switch alone. The bridge replays its latest visibility sample to this
+  // subscription, so a minimise that happened before wiring still lands.
   desktopApi?.onWindowVisibility((visible) => {
     if (visible === windowVisible) return
     windowVisible = visible

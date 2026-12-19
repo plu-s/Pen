@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-archive-pin"
+description = "Enables the overlay_archive_pin command without any pre-configured scope."
+commands.allow = ["overlay_archive_pin"]
+
+[[permission]]
+identifier = "deny-overlay-archive-pin"
+description = "Denies the overlay_archive_pin command without any pre-configured scope."
+commands.deny = ["overlay_archive_pin"]

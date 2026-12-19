@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-carry"
+description = "Enables the overlay_carry command without any pre-configured scope."
+commands.allow = ["overlay_carry"]
+
+[[permission]]
+identifier = "deny-overlay-carry"
+description = "Denies the overlay_carry command without any pre-configured scope."
+commands.deny = ["overlay_carry"]

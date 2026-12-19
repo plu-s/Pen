@@ -79,8 +79,8 @@ textarea {
   overflow: hidden;
 }
 
-/* Invisible drag handle over the top of the pasture. The native caption
-   buttons float above the right end of this strip. */
+/* Invisible drag handle over the top of the pasture. The caption buttons
+   are ours now (the Tauri window is undecorated) and sit at its right end. */
 .titlebar-drag {
   position: fixed;
   top: 0;
@@ -89,6 +89,52 @@ textarea {
   height: var(--titlebar-height);
   z-index: 50;
   -webkit-app-region: drag;
+  user-select: none;
+}
+
+/* ---------- Window caption buttons ---------- */
+
+.window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  height: var(--titlebar-height);
+}
+
+.window-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: var(--titlebar-height);
+  color: #313d24;
+  opacity: 0.72;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.window-control:hover {
+  opacity: 1;
+  background: rgba(49, 61, 36, 0.12);
+}
+
+.window-control:active {
+  background: rgba(49, 61, 36, 0.22);
+}
+
+.window-control.is-close:hover {
+  background: rgba(178, 58, 43, 0.78);
+  color: #f7f0da;
+}
+
+.window-control.is-close:active {
+  background: rgba(143, 44, 32, 0.9);
+  color: #f7f0da;
+}
+
+.window-control svg {
+  display: block;
 }
 
 /* ---------- Fixed wooden controls ---------- */
@@ -2594,9 +2640,8 @@ textarea {
 
 /* ---------- Settings & help ---------- */
 
-/* Native caption buttons occupy the right end of the drag strip. On Windows
-   and Linux the entry clears their width; macOS keeps its traffic lights on
-   the left, so the entry anchors flush instead. */
+/* The caption buttons we draw occupy the right end of the drag strip; the
+   entry clears their width. */
 .settings-entry {
   position: fixed;
   top: 4px;

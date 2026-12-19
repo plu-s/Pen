@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Pasture window host commands and close-requested handling",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "main-window"
+  ]
+}

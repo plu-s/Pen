@@ -1,7 +1,9 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
@@ -13,9 +15,18 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "paths": {
-      "@shared/*": ["./shared/*"]
+      "@shared/*": [
+        "./shared/*"
+      ]
     },
-    "types": ["node", "electron"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["electron", "shared"]
+  "include": [
+    "desktop",
+    "shared",
+    "vite.config.ts",
+    "vitest.config.mts"
+  ]
 }

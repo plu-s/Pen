@@ -9,6 +9,7 @@ import type {
   AnimalArchive,
   CarriedBeastPose,
   OverlayStageInfo,
+  PointerSample,
   ReminderView,
 } from '@shared/protocol'
 import { DRAG_OUT_EDGE_PX, isPointAtOuterEdge } from '@shared/displays'
@@ -18,7 +19,7 @@ import { pointSegmentDistance, targetsInterlock } from './roaming'
 import { OverlayJournal } from './OverlayJournal'
 import { DragPreview } from './DragPreview'
 import { CarriedBeast } from './CarriedBeast'
-import { playStageBubbleVoice } from './overlaySound'
+import { initStageSoundBridge, playStageBubbleVoice } from './overlaySound'
 
 type ReminderPhase = 'fading' | 'roaming' | 'leaving'
 
@@ -500,6 +501,7 @@ export function OverlayApp() {
   sizeRef.current = size
 
   useEffect(() => {
+    initStageSoundBridge()
     return window.penOverlay?.onReminders((next) => setReminders(next))
   }, [])
 
@@ -1790,16 +1792,46 @@ export function OverlayApp() {
     return () => window.clearInterval(timer)
   }, [])
 
-  // Only the animal and its bubble should capture the cursor. The main
-  // process keeps the window click-through while forwarding pointer moves
-  // (`setIgnoreMouseEvents(true, { forward: true })`), so a plain mousemove
-  // is enough to decide when to turn real clicks on. A stage is single-use:
-  // the main process re-arms click-through only when it (re)loads the stage,
-  // never on a normal snapshot, so this mirror cannot drift out of sync.
+  // Only the animal and its bubble should capture the cursor. The host keeps
+  // the window click-through and streams the global pointer (`onPointerSample`,
+  // replacing Electron's `forward: true`), so a pointer sample is enough to
+  // decide when to turn real clicks on. A stage is single-use: the host
+  // re-arms click-through only when it (re)loads the stage, never on a normal
+  // snapshot, so this mirror cannot drift out of sync.
   useEffect(() => {
     const setInteractive = setStageInteractive
-    const onMove = (event: MouseEvent) => {
-      lastPointerRef.current = { x: event.clientX, y: event.clientY }
+    /** Safety net for a pointer that left this stage's display without a
+     * final interior sample: drop hover state and disarm the stage unless a
+     * gesture or modal owns the pointer. */
+    const leaveStage = () => {
+      if (archiveOpenRef.current || dragRef.current) return
+      paperGestureRef.current = false
+      refreshControl()
+      setInteractive(false)
+      setHoveredPinnedId(null)
+      setControlPreviewId(null)
+      setAwakePinnedId(null)
+      lastPointerRef.current = null
+      const previous = hoverKeyRef.current
+      hoverKeyRef.current = null
+      if (previous) scheduleHoverBubbleHide(previous)
+    }
+    const onSample = (sample: PointerSample) => {
+      // Ctrl is continuous state on every sample, even outside the stage.
+      observeControl(sample.ctrl === true, true)
+      if (!sample.inside) {
+        leaveStage()
+        return
+      }
+      const event = {
+        clientX: sample.clientX,
+        clientY: sample.clientY,
+        screenX: sample.screenX,
+        screenY: sample.screenY,
+        buttons: sample.buttons,
+        ctrlKey: sample.ctrl,
+      }
+      lastPointerRef.current = { x: sample.clientX, y: sample.clientY }
       // Forwarded moves carry the real modifier state even while the stage
       // is click-through, which is the continuous source for Ctrl here.
       observeControl(event.ctrlKey === true, true)
@@ -1882,38 +1914,22 @@ export function OverlayApp() {
       if (event.key !== 'Control' || event.repeat) return
       observeControl(event.type === 'keydown', true)
     }
-    // Safety net if the pointer leaves the stage without a final move
-    // landing on empty ground. While a beast or paper gesture is carried the
-    // stage must stay interactive: dropping click-through here would release
-    // the OS pointer capture and strand the gesture at the screen boundary.
-    const onLeave = () => {
-      if (archiveOpenRef.current || dragRef.current) return
-      paperGestureRef.current = false
-      refreshControl()
-      setInteractive(false)
-      setHoveredPinnedId(null)
-      setControlPreviewId(null)
-      setAwakePinnedId(null)
-      lastPointerRef.current = null
-      const previous = hoverKeyRef.current
-      hoverKeyRef.current = null
-      if (previous) scheduleHoverBubbleHide(previous)
-    }
-    window.addEventListener('mousemove', onMove)
+    // The host's pointer stream is the only hover source; `inside: false`
+    // marks the pointer leaving this stage's display, which is the same
+    // safety net the Electron build got from `mouseleave`.
+    const unsubscribePointer = window.penOverlay?.onPointerSample(onSample)
     window.addEventListener('pointerdown', onPaperPointerDown, true)
     window.addEventListener('pointerup', onPaperPointerEnd, true)
     window.addEventListener('pointercancel', onPaperPointerEnd, true)
     window.addEventListener('keydown', onControlKey, true)
     window.addEventListener('keyup', onControlKey, true)
-    document.addEventListener('mouseleave', onLeave)
     return () => {
-      window.removeEventListener('mousemove', onMove)
+      unsubscribePointer?.()
       window.removeEventListener('pointerdown', onPaperPointerDown, true)
       window.removeEventListener('pointerup', onPaperPointerEnd, true)
       window.removeEventListener('pointercancel', onPaperPointerEnd, true)
       window.removeEventListener('keydown', onControlKey, true)
       window.removeEventListener('keyup', onControlKey, true)
-      document.removeEventListener('mouseleave', onLeave)
       paperGestureRef.current = false
       controlHeldRef.current = false
       controlThroughRef.current = false

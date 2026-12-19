@@ -12,86 +12,23 @@ import {
 } from './ranch'
 import type { StageOuterEdges } from './displays'
 
-/** IPC channel names shared by main, preload and the two renderers. */
-export const IPC_CHANNELS = {
-  bootstrap: 'pen:bootstrap',
-  save: 'pen:save',
-  saveSync: 'pen:save-sync',
-  /** Main renderer → main process: the current on-screen reminder set. */
-  reminderState: 'pen:reminder-state',
-  /** Main process → main renderer: the overlay removed one beast. */
-  overlayRemoved: 'pen:overlay-removed',
-  /** Main process → overlay renderer: draw this reminder set. */
+/** Event names used by the Tauri host bridge (`desktop/tauri.ts`). */
+export const HOST_EVENTS = {
   overlayState: 'pen:overlay-state',
-  /** Overlay renderer → main process: remove one beast from the stage. */
-  overlayRemoval: 'pen:overlay-removal',
-  /** Overlay renderer → main process: pointer is/is not over an animal. */
-  overlayInteractive: 'pen:overlay-interactive',
-  /**
-   * Overlay renderer → main process: this stage observed Ctrl being held or
-   * released. Pinned papers yield the pointer while it is held.
-   */
-  overlayControlThrough: 'pen:overlay-control-through',
-  /**
-   * Overlay renderer → main process: a paper/beast gesture currently owns
-   * the pointer, so Ctrl must not yield the stage mid-capture.
-   */
-  overlayGesture: 'pen:overlay-gesture',
-  /** Pasture renderer → main process: the pasture window observed Ctrl. */
-  controlThrough: 'pen:control-through',
-  /** Main process → overlay renderer: the shared Ctrl-through state. */
-  overlayControlState: 'pen:overlay-control-state',
-  /** Overlay renderer → main process: open this animal's archive on screen. */
-  overlayArchiveOpen: 'pen:overlay-archive-open',
-  /** Overlay renderer → main process: close the on-screen archive. */
-  overlayArchiveClose: 'pen:overlay-archive-close',
-  /** Overlay renderer → main process: pin the open archive on the screen. */
-  overlayArchivePin: 'pen:overlay-archive-pin',
-  /** Overlay renderer → main process: remove one pinned archive. */
-  overlayArchiveUnpin: 'pen:overlay-archive-unpin',
-  /** Main process → overlay renderer: close this stage's local modal paper. */
-  overlayArchiveDismiss: 'pen:overlay-archive-dismiss',
-  /** Main process → overlay renderer: the pinned archive ids on the stage. */
-  overlayPinnedArchives: 'pen:overlay-pinned-archives',
-  /** Pasture renderer → main process: pin this animal's archive on screen. */
-  pinArchive: 'pen:pin-archive',
-  /** Overlay renderer → main process: edit the open archive. */
-  overlayArchiveEdit: 'pen:overlay-archive-edit',
-  /** Main process → main renderer: this on-screen paper is open (or needs its state resent). */
+  overlayRemoved: 'pen:overlay-removed',
   archiveOpened: 'pen:archive-opened',
-  /** Main process → main renderer: this archive was pinned on the stage. */
   archivePinned: 'pen:archive-pinned',
-  /** Main process → main renderer: this on-screen paper closed. */
   archiveClosed: 'pen:archive-closed',
-  /** Main process → main renderer: apply this archive edit. */
   archiveEditRequest: 'pen:archive-edit-request',
-  /** Main renderer → main process: the current state of the open archive. */
-  archiveState: 'pen:archive-state',
-  /** Main process → overlay renderer: the current archive state. */
   overlayArchiveState: 'pen:overlay-archive-state',
-  /** Main process → overlay renderer: the stage's screen-edge facts. */
+  overlayArchiveDismiss: 'pen:overlay-archive-dismiss',
+  overlayPinnedArchives: 'pen:overlay-pinned-archives',
   overlayStageInfo: 'pen:overlay-stage-info',
-  /** Overlay renderer → main process: a beast carried between displays. */
-  overlayCarry: 'pen:overlay-carry',
-  /** Main process → other overlay stages: draw this carried beast. */
   overlayCarryState: 'pen:overlay-carry-state',
-  /** Overlay renderer → main process: release the carried beast here. */
-  overlayCarryDrop: 'pen:overlay-carry-drop',
-  /** Main process → overlay renderer: how that drop was resolved. */
   overlayCarryResult: 'pen:overlay-carry-result',
-  /** Main renderer → main process: the beast currently being carried. */
-  dragPreview: 'pen:drag-preview',
-  /** Main process → overlay renderer: draw/move the carried beast. */
   overlayDragPreview: 'pen:overlay-drag-preview',
-  /** Main renderer → main process: the pasture's mute switch changed. */
-  soundState: 'pen:sound-state',
-  /** Main process → overlay renderer: obey this mute switch. */
   overlaySoundState: 'pen:overlay-sound-state',
-  /**
-   * Main process → pasture renderer: the window became visible or was
-   * minimised/hidden. The Page Visibility API cannot be used for this while
-   * background throttling is disabled, so the window events are authoritative.
-   */
+  overlayControlState: 'pen:overlay-control-state',
   windowVisibility: 'pen:window-visibility',
 } as const
 
@@ -419,11 +356,22 @@ export type DesktopPlatform = 'win32' | 'darwin' | 'other'
 
 /** The only bridge exposed to the main pasture renderer. */
 export interface PenDesktopApi {
+  /** Populated once during async bridge initialisation, before render. */
   readonly bootstrap: BootstrapPayload
   /** Used to clear the native caption buttons when anchoring top-right UI. */
   readonly platform: DesktopPlatform
   save(document: RanchDocument): Promise<SaveResult>
-  saveSync(document: RanchDocument): void
+  /**
+   * The host (window close button or close-requested event) asks the
+   * renderer to finish its pending work; resolve once the snapshot is saved
+   * and the host may destroy the window.
+   */
+  onCloseRequested(listener: () => Promise<void>): () => void
+  /** Ask the host to close the main window (runs the close handshake). */
+  closeWindow(): void
+  minimizeWindow(): void
+  toggleMaximizeWindow(): void
+  startWindowDrag(): void
   /** Replace the screen-overlay reminder set. */
   setReminders(reminders: ReminderView[]): void
   /** Listen for a beast removed on the screen overlay. */
@@ -460,8 +408,37 @@ export interface PenDesktopApi {
   onWindowVisibility(listener: (visible: boolean) => void): () => void
 }
 
+/**
+ * One sample of the global pointer streamed by the host. `screenX/screenY`
+ * are screen DIPs (Electron's `event.screenX/screenY`); `clientX/clientY`
+ * are CSS pixels relative to the stage window; `inside` is false when the
+ * pointer is not on this stage's display. `buttons` uses the DOM bitmask
+ * (1 = left, 2 = right, 4 = middle, 8 = x-button).
+ */
+export interface PointerSample {
+  screenX: number
+  screenY: number
+  clientX: number
+  clientY: number
+  buttons: number
+  ctrl: boolean
+  inside: boolean
+}
+
 /** The minimal bridge exposed to the transparent overlay renderer. */
 export interface PenOverlayApi {
+  /**
+   * Register this stage renderer's event listeners and pointer channel with
+   * the host, then resolve. The host replays the current snapshots once the
+   * returned promise resolves (all listeners and commands are now live).
+   */
+  bind(): Promise<void>
+  /**
+   * The global pointer as polled by the host: replacing Electron's
+   * `setIgnoreMouseEvents(true, { forward: true })`. Always available in the
+   * Tauri host.
+   */
+  onPointerSample(listener: (sample: PointerSample) => void): () => void
   onReminders(listener: (reminders: ReminderView[]) => void): () => void
   /** Remove one beast from the stage (dismiss reminder / call it home). */
   removeBeast(removal: OverlayRemoval): void

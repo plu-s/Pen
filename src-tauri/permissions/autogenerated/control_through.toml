@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-control-through"
+description = "Enables the control_through command without any pre-configured scope."
+commands.allow = ["control_through"]
+
+[[permission]]
+identifier = "deny-control-through"
+description = "Denies the control_through command without any pre-configured scope."
+commands.deny = ["control_through"]

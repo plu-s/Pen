@@ -53,8 +53,9 @@ async function flush(): Promise<void> {
   if (!desktopApi) return
   try {
     await desktopApi.save(buildDocument())
-  } catch {
+  } catch (error) {
     notify('数据保存失败，请稍后重试')
+    throw error
   }
 }
 
@@ -66,7 +67,7 @@ function scheduleSave(): void {
   const delay =
     now - pendingSince > SAVE_MAX_WAIT_MS ? 0 : SAVE_DEBOUNCE_MS
   saveTimer = window.setTimeout(() => {
-    void flush()
+    flush().catch(() => undefined)
   }, delay)
 }
 
@@ -91,10 +92,12 @@ export function initPersistence(): void {
   })
   subscribeSettings(() => scheduleSave())
 
-  window.addEventListener('beforeunload', () => {
-    if (!desktopApi) return
+  // The host runs this before destroying the window (window close button,
+  // Alt+F4 or the host's own quit path). Returning the promise lets the
+  // close handshake wait for the write to reach disk.
+  desktopApi.onCloseRequested(async () => {
     try {
-      desktopApi.saveSync(buildDocument())
+      await flush()
     } catch {
       // Best effort on the way out; the last debounced save is already on disk.
     }

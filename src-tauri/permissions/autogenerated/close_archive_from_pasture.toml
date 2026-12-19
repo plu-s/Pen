@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-close-archive-from-pasture"
+description = "Enables the close_archive_from_pasture command without any pre-configured scope."
+commands.allow = ["close_archive_from_pasture"]
+
+[[permission]]
+identifier = "deny-close-archive-from-pasture"
+description = "Denies the close_archive_from_pasture command without any pre-configured scope."
+commands.deny = ["close_archive_from_pasture"]

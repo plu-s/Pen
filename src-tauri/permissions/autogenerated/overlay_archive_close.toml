@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-archive-close"
+description = "Enables the overlay_archive_close command without any pre-configured scope."
+commands.allow = ["overlay_archive_close"]
+
+[[permission]]
+identifier = "deny-overlay-archive-close"
+description = "Denies the overlay_archive_close command without any pre-configured scope."
+commands.deny = ["overlay_archive_close"]
