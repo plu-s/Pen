@@ -1,6 +1,6 @@
 [package]
 name = "pen"
-version = "3.8.0"
+version = "4.0.0"
 description = "Pen · 牛马圈 — 一片把待办关进牛马圈的拟物牧场"
 authors = ["Pen"]
 edition = "2021"

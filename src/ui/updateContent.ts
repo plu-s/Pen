@@ -15,6 +15,15 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '4.0.0',
+    title: '更换为 Tauri 2 宿主：更小、更轻',
+    items: [
+      '桌面宿主由 Electron 45 更换为 Tauri 2（Rust 宿主 + 系统 WebView2）：单个 pen.exe 约 10 MB，不再打包 Chromium；目前提供 Windows 版。',
+      '关闭牧场窗口时会同时销毁桌面上的舞台并退出进程：不再留下占住单实例锁的后台进程，再次启动也不会没有反应。',
+      '修复最小化牧场窗口后仍能听到牧场声音的问题：最小化与还原现在按真实的窗口状态静音、恢复。',
+    ],
+  },
+  {
     version: '3.8.0',
     title: '使用指南改版：操作按场景分组',
     items: [
