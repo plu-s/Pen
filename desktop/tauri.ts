@@ -23,8 +23,10 @@ import type {
   OverlayStageInfo,
   PenDesktopApi,
   PenOverlayApi,
+  PinnedArchiveView,
   PointerSample,
   ReminderView,
+  ScreenPoint,
 } from '@shared/protocol'
 import type { RanchDocument } from '@shared/ranch'
 
@@ -277,10 +279,15 @@ class DesktopBridge implements PenDesktopApi {
     void invoke('archive_state', { statePayload: state })
   }
 
-  pinArchive(animalId: string, archive?: AnimalArchive | null): void {
-    void invoke('pin_archive', {
-      value: archive === undefined ? { animalId } : { animalId, archive },
-    })
+  pinArchive(
+    animalId: string,
+    archive?: AnimalArchive | null,
+    position?: ScreenPoint | null,
+  ): void {
+    const value: Record<string, unknown> = { animalId }
+    if (archive !== undefined) value.archive = archive
+    if (position !== undefined) value.position = position
+    void invoke('pin_archive', { value })
   }
 
   closeArchive(animalId: string): void {
@@ -330,7 +337,7 @@ export async function createDesktopApi(): Promise<PenDesktopApi> {
 
 class OverlayBridge implements PenOverlayApi {
   private readonly remindersBus: EventBus<ReminderView[]>
-  private readonly pinnedBus: EventBus<string[]>
+  private readonly pinnedBus: EventBus<PinnedArchiveView[]>
   private readonly dismissBus: EventBus<ArchiveCloseNotice>
   private readonly archiveStateBus: EventBus<ArchiveStatePayload>
   private readonly dragPreviewBus: EventBus<DragPreviewUpdate>
@@ -350,11 +357,33 @@ class OverlayBridge implements PenOverlayApi {
     this.remindersBus = new EventBus(EVENTS.overlayState, (value) =>
       Array.isArray(value) ? (value as ReminderView[]) : null,
     )
-    this.pinnedBus = new EventBus(EVENTS.overlayPinnedArchives, (value) =>
-      Array.isArray(value)
-        ? (value as unknown[]).filter((item): item is string => typeof item === 'string')
-        : null,
-    )
+    this.pinnedBus = new EventBus(EVENTS.overlayPinnedArchives, (value) => {
+      if (!Array.isArray(value)) return null
+      const views: PinnedArchiveView[] = []
+      for (const item of value) {
+        if (typeof item === 'string') {
+          views.push({ animalId: item })
+          continue
+        }
+        const animalId = readAnimalId(item)
+        if (!animalId) continue
+        let position: ScreenPoint | null = null
+        if (isRecord(item) && isRecord(item.position)) {
+          const x = item.position.x
+          const y = item.position.y
+          if (
+            typeof x === 'number' &&
+            Number.isFinite(x) &&
+            typeof y === 'number' &&
+            Number.isFinite(y)
+          ) {
+            position = { x, y }
+          }
+        }
+        views.push({ animalId, position })
+      }
+      return views
+    })
     this.dismissBus = new EventBus(EVENTS.overlayArchiveDismiss, (value) => {
       const animalId = readAnimalId(value)
       return animalId ? { animalId } : null
@@ -473,7 +502,7 @@ class OverlayBridge implements PenOverlayApi {
     void invoke('overlay_archive_unpin', { value: { animalId } })
   }
 
-  onPinnedArchives(listener: (animalIds: string[]) => void): () => void {
+  onPinnedArchives(listener: (archives: PinnedArchiveView[]) => void): () => void {
     return this.pinnedBus.subscribe(listener)
   }
 

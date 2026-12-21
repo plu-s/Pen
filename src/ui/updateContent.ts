@@ -15,6 +15,14 @@ export interface UpdateRelease {
 /** Newest first: the page opens with what changed in the running version. */
 export const UPDATE_RELEASES: UpdateRelease[] = [
   {
+    version: '4.0.1',
+    title: '修复钉住档案的两个问题',
+    items: [
+      '修复从牧场双击牛马打开的档案点图钉后整份档案消失的问题：桌面舞台首次加载时不再误清空刚钉住的档案。',
+      '修复在牧场里钉住档案时纸张跳到屏幕正中的问题：钉住的档案现在会原地出现在牧场档案所在的位置。',
+    ],
+  },
+  {
     version: '4.0.0',
     title: '更换为 Tauri 2 宿主：更小、更轻',
     items: [

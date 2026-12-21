@@ -9,6 +9,7 @@ import type {
   AnimalArchive,
   CarriedBeastPose,
   OverlayStageInfo,
+  PinnedArchiveView,
   PointerSample,
   ReminderView,
 } from '@shared/protocol'
@@ -512,30 +513,39 @@ export function OverlayApp() {
   }, [])
 
   useEffect(() => {
-    return window.penOverlay?.onPinnedArchives((animalIds) => {
-      setPinnedPapers((previous) => {
-        const existing = new Map(
-          previous.map((paper) => [paper.animalId, paper]),
-        )
-        // New papers stack above anything already on the stage. The rank is
-        // derived from the current list, so this update stays pure.
-        let topZ = previous.reduce(
-          (highest, paper) => Math.max(highest, paper.z),
-          0,
-        )
-        return animalIds.map((animalId) => {
-          const known = existing.get(animalId)
-          if (known) return known
-          topZ += 1
-          return {
-            animalId,
-            x: viewportRef.current.w / 2,
-            y: viewportRef.current.h / 2,
-            z: topZ,
-          }
+    return window.penOverlay?.onPinnedArchives(
+      (archives: PinnedArchiveView[]) => {
+        setPinnedPapers((previous) => {
+          const existing = new Map(
+            previous.map((paper) => [paper.animalId, paper]),
+          )
+          // New papers stack above anything already on the stage. The rank is
+          // derived from the current list, so this update stays pure.
+          let topZ = previous.reduce(
+            (highest, paper) => Math.max(highest, paper.z),
+            0,
+          )
+          return archives.map(({ animalId, position }) => {
+            const known = existing.get(animalId)
+            if (known) return known
+            topZ += 1
+            // A paper pinned from the pasture's in-app archive arrives with
+            // its screen centre so it lands exactly where the modal was;
+            // a stage pin already knows its spot and falls back to centre.
+            return {
+              animalId,
+              x: position
+                ? position.x - window.screenX
+                : viewportRef.current.w / 2,
+              y: position
+                ? position.y - window.screenY
+                : viewportRef.current.h / 2,
+              z: topZ,
+            }
+          })
         })
-      })
-    })
+      },
+    )
   }, [])
 
   useEffect(() => {

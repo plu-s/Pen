@@ -45,6 +45,7 @@ export function AnimalJournal() {
   const found = journalAnimalId ? findAnimal(pens, journalAnimalId) : null
   const done = found ? isAnimalDone(found.animal) : false
   const titleRef = useRef<HTMLInputElement>(null)
+  const paperRef = useRef<HTMLDivElement>(null)
   const checklistRef = useRef<ChecklistPaperHandle>(null)
   /**
    * The live size while the resize handle is being dragged. The committed
@@ -258,6 +259,7 @@ export function AnimalJournal() {
           }}
         >
           <motion.div
+            ref={paperRef}
             className="journal"
             role="dialog"
             aria-modal="true"
@@ -319,8 +321,21 @@ export function AnimalJournal() {
                   }
                   aria-label="钉在屏幕上"
                   disabled={draftAnimalId === found.animal.id}
-                  onClick={() => {
+                  onClick={(event) => {
                     if (draftAnimalId === found.animal.id) return
+                    // Hand the paper's current screen centre to the host so
+                    // the pinned copy appears exactly where the modal was.
+                    const paper = paperRef.current
+                    let position: { x: number; y: number } | null = null
+                    if (paper) {
+                      const rect = paper.getBoundingClientRect()
+                      const centerX = rect.left + rect.width / 2
+                      const centerY = rect.top + rect.height / 2
+                      position = {
+                        x: event.screenX + (centerX - event.clientX),
+                        y: event.screenY + (centerY - event.clientY),
+                      }
+                    }
                     desktopApi?.pinArchive(
                       found.animal.id,
                       buildAnimalArchive(
@@ -328,6 +343,7 @@ export function AnimalJournal() {
                         found.animal,
                         draftAnimalId === found.animal.id,
                       ),
+                      position,
                     )
                     openJournal(null)
                   }}

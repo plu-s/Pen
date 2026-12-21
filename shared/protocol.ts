@@ -310,6 +310,23 @@ export interface OverlayStageInfo {
   outerEdges: StageOuterEdges
 }
 
+/** A point in screen DIP coordinates (the virtual desktop origin is 0,0). */
+export interface ScreenPoint {
+  x: number
+  y: number
+}
+
+/**
+ * One pinned archive on a stage. `position` is the paper centre in screen
+ * coordinates when the pin came from the pasture, so the floating paper
+ * appears exactly where the in-app archive was; it is absent for papers
+ * pinned on the stage itself (which already know their position).
+ */
+export interface PinnedArchiveView {
+  animalId: string
+  position?: ScreenPoint | null
+}
+
 /** Main process → overlay: which animal's archive to open. */
 export interface ArchiveOpenRequest {
   animalId: string
@@ -389,7 +406,11 @@ export interface PenDesktopApi {
   /** Publish the current state of the open archive. */
   setArchive(state: ArchiveStatePayload): void
   /** Pin this animal's archive onto the screen stage. */
-  pinArchive(animalId: string, archive?: AnimalArchive | null): void
+  pinArchive(
+    animalId: string,
+    archive?: AnimalArchive | null,
+    position?: ScreenPoint | null,
+  ): void
   /** Stream the beast being carried out of the app window (or end it). */
   setDragPreview(update: DragPreviewUpdate): void
   /** Keep the screen stages in sync with the pasture's mute switch. */
@@ -460,8 +481,8 @@ export interface PenOverlayApi {
   pinArchive(animalId: string): void
   /** Remove one pinned archive from the stage. */
   unpinArchive(animalId: string): void
-  /** The pinned archive ids currently on the stage. */
-  onPinnedArchives(listener: (animalIds: string[]) => void): () => void
+  /** The pinned archives currently on the stage, with optional screen positions. */
+  onPinnedArchives(listener: (archives: PinnedArchiveView[]) => void): () => void
   /**
    * The main process closed this stage's modal paper (a pinned paper owned
    * the animal, or another display's paper took the single modal slot).

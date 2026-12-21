@@ -114,6 +114,10 @@ struct Stage {
     display_id: i64,
     ready: bool,
     loaded: bool,
+    /// True once the page has finished loading at least once. Only a reload
+    /// of an already-loaded page may drop its papers; the initial load must
+    /// keep papers registered while the stage was still starting up.
+    loaded_once: bool,
     interactive: bool,
     busy: bool,
     hide_generation: u64,
@@ -134,6 +138,10 @@ struct Inner {
     archive_open_display_id: Option<i64>,
     pinned_archive_ids: Vec<String>,
     pinned_archive_display: HashMap<String, i64>,
+    /// Screen-DIP centre for a paper pinned from the pasture's in-app
+    /// archive, so the floating paper appears where the modal was. Absent
+    /// for papers pinned on the stage itself.
+    pinned_archive_position: HashMap<String, ScreenPoint>,
     archive_states: HashMap<String, ArchiveStatePayload>,
     drag_preview: Option<DragPreviewBeast>,
     carried_beast: Option<CarriedBeastPose>,
@@ -325,6 +333,7 @@ impl Host {
                     display_id,
                     ready: false,
                     loaded: false,
+                    loaded_once: false,
                     interactive: false,
                     busy: false,
                     hide_generation: 0,
@@ -422,12 +431,17 @@ impl Host {
     fn stage_did_start_loading(self: &Arc<Self>, label: &str) {
         let app = self.app();
         let mut broadcast_null = false;
-        let display_id = {
+        let (display_id, clear_papers) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(stage) = inner.stages.values_mut().find(|s| s.label == label) else {
                 return;
             };
             let stage_display = stage.display_id;
+            // A first load has nothing to lose: papers pinned before the
+            // stage finished loading (e.g. pinned from the pasture, which
+            // created this stage) are still waiting to be replayed. Only a
+            // reload of an already-loaded page drops them.
+            let clear_papers = stage.loaded_once;
             stage.ready = false;
             stage.loaded = false;
             stage.interactive = false;
@@ -438,7 +452,7 @@ impl Host {
                 inner.carried_source_display_id = None;
                 broadcast_null = true;
             }
-            stage_display
+            (stage_display, clear_papers)
         };
         if broadcast_null {
             if let Some(app) = app {
@@ -451,7 +465,9 @@ impl Host {
         if let Some(window) = self.stage_window(label) {
             window_ops::restore_stage_passive(&window);
         }
-        self.clear_stage_papers(display_id);
+        if clear_papers {
+            self.clear_stage_papers(display_id);
+        }
         self.apply_stage_hit_test(display_id);
     }
 
@@ -463,6 +479,7 @@ impl Host {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(stage) = inner.stages.values_mut().find(|s| s.label == label) {
                 stage.loaded = true;
+                stage.loaded_once = true;
             }
         }
         self.maybe_complete_stage(label);
@@ -1027,6 +1044,7 @@ impl Host {
                 .collect();
             for animal_id in ids {
                 inner.pinned_archive_display.remove(&animal_id);
+                inner.pinned_archive_position.remove(&animal_id);
                 inner.pinned_archive_ids.retain(|x| x != &animal_id);
                 if !closed.contains(&animal_id) {
                     closed.push(animal_id);
@@ -1201,7 +1219,7 @@ impl Host {
                 && inner.archive_open_display_id == Some(display_id)
         };
         if matches {
-            self.pin_archive(animal_id.to_string(), true, None, Some(display_id));
+            self.pin_archive(animal_id.to_string(), true, None, Some(display_id), None);
         }
     }
 
@@ -1234,6 +1252,7 @@ impl Host {
         focus: bool,
         initial_archive: Option<Option<AnimalArchive>>,
         requested_display_id: Option<i64>,
+        position: Option<ScreenPoint>,
     ) {
         let Some(app) = self.app() else { return };
         let target_display_id = {
@@ -1255,6 +1274,14 @@ impl Host {
             inner
                 .pinned_archive_display
                 .insert(animal_id.clone(), target_display_id);
+            match position {
+                Some(point) => {
+                    inner.pinned_archive_position.insert(animal_id.clone(), point);
+                }
+                None => {
+                    inner.pinned_archive_position.remove(&animal_id);
+                }
+            }
             if inner.archive_open_id.as_deref() == Some(animal_id.as_str()) {
                 let previous = inner.archive_open_display_id;
                 inner.archive_open_id = None;
@@ -1347,6 +1374,7 @@ impl Host {
                 return;
             };
             inner.pinned_archive_ids.remove(index);
+            inner.pinned_archive_position.remove(animal_id);
             inner.pinned_archive_display.remove(animal_id)
         };
         if let Some(display_id) = display_id {
@@ -1872,12 +1900,15 @@ fn stage_archive_ids_locked(inner: &Inner, display_id: i64) -> Vec<String> {
     ids
 }
 
-fn pinned_ids_on_locked(inner: &Inner, display_id: i64) -> Vec<String> {
+fn pinned_ids_on_locked(inner: &Inner, display_id: i64) -> Vec<PinnedArchiveView> {
     inner
         .pinned_archive_ids
         .iter()
         .filter(|id| inner.pinned_archive_display.get(*id).copied() == Some(display_id))
-        .cloned()
+        .map(|id| PinnedArchiveView {
+            animal_id: id.clone(),
+            position: inner.pinned_archive_position.get(id).copied(),
+        })
         .collect()
 }
 

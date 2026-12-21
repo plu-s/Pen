@@ -118,7 +118,13 @@ pub fn pin_archive(window: WebviewWindow, state: State<'_, AppState>, value: Val
         Some(value) => value,
         None => return,
     };
-    state.host.pin_archive(request.animal_id, false, request.archive, None);
+    state.host.pin_archive(
+        request.animal_id,
+        false,
+        request.archive,
+        None,
+        request.position,
+    );
 }
 
 #[tauri::command]

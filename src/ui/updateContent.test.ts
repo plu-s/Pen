@@ -22,6 +22,9 @@ describe('version-difference releases', () => {
 
   it('only lists releases newer than the acknowledged version', () => {
     expect(
+      updateReleasesFor('4.0.1', '4.0.0').map((release) => release.version),
+    ).toEqual(['4.0.1'])
+    expect(
       updateReleasesFor('4.0.0', '3.8.0').map((release) => release.version),
     ).toEqual(['4.0.0'])
     expect(
@@ -51,8 +54,9 @@ describe('version-difference releases', () => {
       updateReleasesFor('3.4.0', null).map((release) => release.version),
     ).toEqual(['3.4.0', '3.3.0', '3.2.0'])
     expect(
-      updateReleasesFor('4.0.0', null).map((release) => release.version),
+      updateReleasesFor('4.0.1', null).map((release) => release.version),
     ).toEqual([
+      '4.0.1',
       '4.0.0',
       '3.8.0',
       '3.7.1',

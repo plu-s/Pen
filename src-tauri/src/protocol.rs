@@ -150,6 +150,25 @@ pub type ArchiveOpenRequest = ArchiveNotice;
 pub type ArchivePinNotice = ArchiveNotice;
 pub type ArchiveCloseNotice = ArchiveNotice;
 
+/// A point in screen DIP coordinates (the virtual desktop origin is 0,0).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ScreenPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// One pinned archive on a stage. `position` is the paper centre in screen
+/// coordinates when the pin came from the pasture, so the floating paper
+/// appears exactly where the in-app archive was; it is absent for papers
+/// pinned on the stage itself (which already know their position).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedArchiveView {
+    pub animal_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<ScreenPoint>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DragPreviewBeast {
@@ -657,11 +676,14 @@ pub fn read_archive_edit(value: &Value) -> Option<ArchiveEditRequest> {
 }
 
 /// A pin request from the pasture. It optionally carries the paper's current
-/// contents so the pinned copy renders on its first frame.
+/// contents so the pinned copy renders on its first frame, and the paper's
+/// screen centre so the floating paper appears where the in-app archive was.
 pub struct PinArchiveRequest {
     pub animal_id: String,
     /// `None` means the field was absent; `Some(None)` means `archive: null`.
     pub archive: Option<Option<AnimalArchive>>,
+    /// Screen-DIP centre of the in-app paper, when supplied by the pasture.
+    pub position: Option<ScreenPoint>,
 }
 
 pub fn read_pin_archive(value: &Value) -> Option<PinArchiveRequest> {
@@ -679,9 +701,22 @@ pub fn read_pin_archive(value: &Value) -> Option<PinArchiveRequest> {
             Some(state.archive)
         }
     };
+    // Positioning is best-effort metadata: a malformed point must not drop
+    // the pin itself (the stage falls back to its centre).
+    let position = match item.get("position") {
+        Some(Value::Object(point)) => match (
+            point.get("x").and_then(as_finite),
+            point.get("y").and_then(as_finite),
+        ) {
+            (Some(x), Some(y)) => Some(ScreenPoint { x, y }),
+            _ => None,
+        },
+        _ => None,
+    };
     Some(PinArchiveRequest {
         animal_id,
         archive,
+        position,
     })
 }
 
@@ -804,5 +839,29 @@ mod tests {
             }
         }))
         .is_none());
+    }
+
+    #[test]
+    fn pin_archive_keeps_screen_position_and_drops_malformed_points() {
+        let pin = read_pin_archive(&json!({
+            "animalId": "a1",
+            "position": { "x": 120.5, "y": 240 }
+        }))
+        .unwrap();
+        assert_eq!(pin.animal_id, "a1");
+        assert_eq!(pin.position, Some(ScreenPoint { x: 120.5, y: 240.0 }));
+        // Position is optional metadata; a bad point never drops the pin.
+        let no_point = read_pin_archive(&json!({
+            "animalId": "a1",
+            "position": { "x": "bad" }
+        }))
+        .unwrap();
+        assert_eq!(no_point.position, None);
+        let null_point = read_pin_archive(&json!({
+            "animalId": "a1",
+            "position": null
+        }))
+        .unwrap();
+        assert_eq!(null_point.position, None);
     }
 }
