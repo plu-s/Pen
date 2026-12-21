@@ -149,10 +149,14 @@ pub fn run() {
             };
             // The pasture silences its own voices while minimised (the
             // renderer's own voices stop; screen stages keep their mute rule).
-            // Windows gives a minimised window a zero client area; blur alone
-            // must NOT silence the pasture, matching the Electron host.
-            if let WindowEvent::Resized(size) = event {
-                let minimized = size.width == 0 || size.height == 0;
+            // Electron listened to the window's minimize/hide/restore/show
+            // events; Tauri has no minimised event, and the Resized payload is
+            // unreliable here: tao reports a zero size for WM_SIZE, but
+            // tauri-runtime-wry recomputes it with GetClientRect, which for
+            // this borderless window is 160x28 while minimised. Ask the OS for
+            // the real minimised state instead.
+            if let WindowEvent::Resized(_) = event {
+                let minimized = window.is_minimized().unwrap_or(false);
                 state.host.main_window_visibility(!minimized);
             }
         });
